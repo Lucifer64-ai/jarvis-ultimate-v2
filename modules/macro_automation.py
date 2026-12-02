@@ -10,6 +10,8 @@ import subprocess
 import threading
 import time
 import webbrowser
+import platform
+import shutil
 from typing import Dict, List, Optional
 from pathlib import Path
 from datetime import datetime
@@ -49,6 +51,20 @@ class MacroAutomation:
         self.running_macro = None
         self.running_thread: Optional[threading.Thread] = None
 
+    def _get_terminal_command(self) -> str:
+        """Получить команду для запуска терминала в зависимости от ОС."""
+        system = platform.system()
+        if system == "Windows":
+            return "wt"  # Windows Terminal
+        elif system == "Darwin":  # macOS
+            return "open -a Terminal"
+        else:  # Linux
+            # Попробуем несколько популярных терминалов
+            for term in ["gnome-terminal", "konsole", "xfce4-terminal", "terminator", "alacritty", "kitty"]:
+                if shutil.which(term):
+                    return term
+            return "xterm"  # fallback
+
     def _load_macros(self):
         """Загрузка пользовательских макросов из файла."""
         if self.macros_file.exists():
@@ -76,7 +92,7 @@ class MacroAutomation:
                 "steps": [
                     {"type": "open_app", "name": "IDE / Редактор кода", "command": "code"},
                     {"type": "open_browser", "url": "https://github.com"},
-                    {"type": "open_app", "name": "Терминал", "command": "gnome-terminal"},
+                    {"type": "open_app", "name": "Терминал", "command": self._get_terminal_command()},
                     {"type": "wait", "seconds": 2},
                     {"type": "speak", "text": "Рабочее окружение готово, Сэр."}
                 ]

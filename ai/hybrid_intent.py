@@ -4,6 +4,8 @@ JARVIS Hybrid Intent System
 """
 
 import re
+import platform
+import subprocess
 from typing import Optional, Dict, Any, Callable
 from datetime import datetime
 
@@ -130,14 +132,30 @@ class HybridIntentSystem:
         return f"Сегодня {now.strftime('%d.%m.%Y')}, {now.strftime('%A')}"
 
     def _handle_volume_up(self, command: str) -> str:
-        import subprocess
-        subprocess.run(["powershell", "-command", "(New-Object -ComObject WScript.Shell).SendKeys([char]175)"])
-        return "Громкость увеличена"
+        """Увеличение громкости (кросс-платформенно)."""
+        try:
+            if platform.system() == "Windows":
+                subprocess.run(["powershell", "-command", "(New-Object -ComObject WScript.Shell).SendKeys([char]175)"], check=False)
+            elif platform.system() == "Darwin":  # macOS
+                subprocess.run(["osascript", "-e", "set volume output volume (output volume of (get volume settings) + 10)"], check=False)
+            else:  # Linux
+                subprocess.run(["amixer", "-q", "set", "Master", "10%+"], check=False)
+            return "Громкость увеличена"
+        except Exception as e:
+            return f"Ошибка изменения громкости: {e}"
 
     def _handle_volume_down(self, command: str) -> str:
-        import subprocess
-        subprocess.run(["powershell", "-command", "(New-Object -ComObject WScript.Shell).SendKeys([char]174)"])
-        return "Громкость уменьшена"
+        """Уменьшение громкости (кросс-платформенно)."""
+        try:
+            if platform.system() == "Windows":
+                subprocess.run(["powershell", "-command", "(New-Object -ComObject WScript.Shell).SendKeys([char]174)"], check=False)
+            elif platform.system() == "Darwin":  # macOS
+                subprocess.run(["osascript", "-e", "set volume output volume (output volume of (get volume settings) - 10)"], check=False)
+            else:  # Linux
+                subprocess.run(["amixer", "-q", "set", "Master", "10%-"], check=False)
+            return "Громкость уменьшена"
+        except Exception as e:
+            return f"Ошибка изменения громкости: {e}"
 
     def _handle_open_app(self, command: str, app_name: str = None) -> str:
         if not app_name:

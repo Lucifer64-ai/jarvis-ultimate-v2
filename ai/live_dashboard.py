@@ -7,6 +7,8 @@ import asyncio
 import json
 import psutil
 import time
+import platform
+import os
 from typing import Dict, List
 from collections import deque
 
@@ -46,6 +48,7 @@ class LiveDashboard:
             "last_command": None,
             "start_time": time.time()
         }
+        self._disk_path = self._get_disk_path()
 
         self._setup_routes()
 
@@ -77,13 +80,19 @@ class LiveDashboard:
         async def get_status():
             return self.jarvis_status
 
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
+
     def _collect_metrics(self) -> Dict:
         """Сборка системных метрик"""
         metrics = {
             "timestamp": time.time(),
             "cpu": psutil.cpu_percent(interval=0.1),
             "memory": psutil.virtual_memory().percent,
-            "disk": psutil.disk_usage('/').percent,
+            "disk": psutil.disk_usage(self._disk_path).percent,
             "network": {
                 "sent": psutil.net_io_counters().bytes_sent,
                 "recv": psutil.net_io_counters().bytes_recv

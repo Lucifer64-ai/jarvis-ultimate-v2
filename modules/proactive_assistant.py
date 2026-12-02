@@ -10,6 +10,7 @@ import threading
 import time
 import json
 import os
+import platform
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Callable
 from pathlib import Path
@@ -54,9 +55,18 @@ class ProactiveAssistant:
             "disk_percent": config.get("disk_threshold", 90),
             "battery_low": config.get("battery_low", 20),
         }
+        
+        # Путь для проверки диска (зависит от ОС)
+        self._disk_path = self._get_disk_path()
 
         # Флаг первого запуска (для утреннего доклада)
         self._first_tick = True
+
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
 
     def _load_reminders(self):
         """Загрузка напоминаний из файла."""
@@ -254,7 +264,7 @@ class ProactiveAssistant:
                 alerts.append(f"Внимание! Использование оперативной памяти превысило {self.alert_thresholds['ram_percent']}% (сейчас {ram:.0f}%)")
 
             # Диск
-            disk = psutil.disk_usage('/').percent
+            disk = psutil.disk_usage(self._disk_path).percent
             if disk >= self.alert_thresholds["disk_percent"]:
                 alerts.append(f"Внимание! Занято место на диске превысило {self.alert_thresholds['disk_percent']}% (сейчас {disk:.0f}%)")
 

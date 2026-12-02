@@ -219,6 +219,13 @@ def main():
         except Exception as e:
             print(f"⚠️ User Memory не инициализирован: {e}")
 
+        # System Control (полное управление компьютером)
+        try:
+            if brain.system_control:
+                print("✅ System Control инициализирован")
+        except Exception as e:
+            print(f"⚠️ System Control не инициализирован: {e}")
+
         # Запуск основного цикла
         brain.start()
 

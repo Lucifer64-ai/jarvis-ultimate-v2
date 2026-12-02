@@ -48,9 +48,23 @@ class ScreenAnalyzer:
         self.screenshots_dir = Path("data/screenshots")
         self.screenshots_dir.mkdir(parents=True, exist_ok=True)
 
-        # Настройка tesseract (по умолчанию Windows-путь, можно изменить через настройки)
+        # Настройка tesseract (автоопределение пути в зависимости от ОС)
         if PYTESSERACT_AVAILABLE:
-            pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+            import shutil
+            import platform
+            tesseract_path = shutil.which("tesseract")
+            if tesseract_path:
+                pytesseract.pytesseract.tesseract_cmd = tesseract_path
+            elif platform.system() == "Windows":
+                # Common Windows installation paths
+                for path in [
+                    r'C:\Program Files\Tesseract-OCR\tesseract.exe',
+                    r'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
+                    r'C:\Users\{}\AppData\Local\Programs\Tesseract-OCR\tesseract.exe'.format(os.getenv('USERNAME', '')),
+                ]:
+                    if os.path.exists(path):
+                        pytesseract.pytesseract.tesseract_cmd = path
+                        break
 
         self.last_screenshot: Optional[Image.Image] = None
         self.last_screenshot_path: Optional[str] = None

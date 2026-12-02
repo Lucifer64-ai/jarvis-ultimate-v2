@@ -4,6 +4,7 @@ JARVIS HUD - Голографический интерфейс в стиле Т�
 
 import sys
 import os
+import platform
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QLabel, QGraphicsDropShadowEffect)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve
@@ -155,6 +156,13 @@ class JarvisHUD(QMainWindow):
         super().__init__()
         self.brain = brain
         self.logger = brain.logger
+        self._disk_path = self._get_disk_path()
+
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
 
         # Настройки окна
         self.setWindowTitle("JARVIS HUD")
@@ -241,7 +249,7 @@ class JarvisHUD(QMainWindow):
         # Система
         self.cpu_label.setText(f"{psutil.cpu_percent()}%")
         self.ram_label.setText(f"{psutil.virtual_memory().percent}%")
-        self.disk_label.setText(f"{psutil.disk_usage('/').percent}%")
+        self.disk_label.setText(f"{psutil.disk_usage(self._disk_path).percent}%")
 
         # Сеть
         try:

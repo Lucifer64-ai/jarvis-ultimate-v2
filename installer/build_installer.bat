@@ -39,24 +39,40 @@ echo Found Inno Setup: %ISCC_PATH%
 echo.
 
 REM Check if dist folder exists
-if not exist "dist\JARVIS" (
+if not exist "..\dist\JARVIS" (
     echo ERROR: dist\JARVIS folder not found!
     echo.
     echo Please build the application first:
-    echo   python build/build.py
+    echo   python build.py
     echo.
     pause
     exit /b 1
 )
 
+REM Create package directory for installer
+echo Preparing installer package...
+if exist "package" rmdir /s /q "package"
+mkdir "package"
+
+REM Copy all files from dist\JARVIS to package
+xcopy /E /I /Y "..\dist\JARVIS\*" "package\"
+
+REM Ensure required directories exist
+for %%d in (data logs plugins models backups) do (
+    if not exist "package\%%d" mkdir "package\%%d"
+)
+
+echo Package prepared successfully.
+echo.
+
 REM Create output directory
-if not exist "installer\output" mkdir installer\output
+if not exist "output" mkdir output
 
 REM Build installer
 echo Building installer...
 echo.
 
-%ISCC_PATH% "installer\jarvis_installer.iss"
+%ISCC_PATH% "jarvis_installer.iss"
 
 if %ERRORLEVEL% EQU 0 (
     echo.
@@ -64,7 +80,7 @@ if %ERRORLEVEL% EQU 0 (
     echo SUCCESS! Installer created:
     echo ========================================
     echo.
-    dir /b installer\output\*.exe 2>nul
+    dir /b output\*.exe 2>nul
     echo.
 ) else (
     echo.

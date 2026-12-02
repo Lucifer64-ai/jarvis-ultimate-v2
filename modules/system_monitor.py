@@ -8,6 +8,8 @@
 
 import threading
 import time
+import platform
+import os
 from collections import deque
 from typing import Dict, List, Optional
 from datetime import datetime
@@ -55,6 +57,7 @@ class SystemMonitor:
         self.hostname = ""
         self.os_info = ""
         self.boot_time = 0
+        self._disk_path = self._get_disk_path()
 
         # Последняя отправка сетевого трафика
         self._last_net_sent = 0
@@ -128,7 +131,7 @@ class SystemMonitor:
         self.ram_history.append({"timestamp": now, "value": ram.percent})
 
         # Диск
-        disk = psutil.disk_usage('/')
+        disk = psutil.disk_usage(self._disk_path)
         self.current_disk = disk.percent
 
         # Температура (если доступна)
@@ -152,6 +155,13 @@ class SystemMonitor:
         self._last_net_time = now
         self.current_network_sent = net.bytes_sent
         self.current_network_recv = net.bytes_recv
+
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            # На Windows используем системный диск
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
 
     def _get_cpu_temperature(self) -> Optional[float]:
         """Получение температуры процессора."""
@@ -267,6 +277,23 @@ class SystemMonitor:
                     })
                 except Exception:
                     continue
+            
+            # Если на Windows не нашли разделы, добавляем системный диск
+            if platform.system() == "Windows" and not disks:
+                try:
+                    usage = psutil.disk_usage(self._disk_path)
+                    disks.append({
+                        "device": self._disk_path,
+                        "mountpoint": self._disk_path,
+                        "fstype": "NTFS",
+                        "total": usage.total,
+                        "used": usage.used,
+                        "free": usage.free,
+                        "percent": usage.percent
+                    })
+                except Exception:
+                    pass
+                    
             return {"status": "ok", "disks": disks}
         except Exception as e:
             return {"status": "error", "message": str(e)}

@@ -35,35 +35,47 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 
 ; License & Info
-; LicenseFile=..\LICENSE  ; LICENSE file not present in repo
 InfoBeforeFile=install_notes.txt
 
 ; Language
 LanguageDetectionMethod=uilanguage
 ShowLanguageDialog=auto
 
+; Disable "Finish" page launch checkbox (we handle it in [Run])
+DisableFinishedPage=yes
+
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create desktop icon"; GroupDescription: "Additional icons"; Flags: unchecked
-Name: "quicklaunchicon"; Description: "Create quick launch icon"; GroupDescription: "Additional icons"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 Name: "autostart"; Description: "Launch JARVIS automatically on Windows startup"; GroupDescription: "Startup"; Flags: unchecked
 Name: "cleanmode"; Description: "Enable Clean Desktop mode by default"; GroupDescription: "Preferences"; Flags: unchecked
 
 [Files]
 ; Main Application - all files from installer/package (copied from build/dist)
 Source: "package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Exclude package directory itself from being copied as a folder
+Source: "package\JARVIS.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "package\config.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "package\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "package\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\logs\*"; DestDir: "{app}\logs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\plugins\*"; DestDir: "{app}\plugins"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\backups\*"; DestDir: "{app}\backups"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}.exe"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: quicklaunchicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}.exe"; Tasks: desktopicon
+Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}.exe"; Tasks: quicklaunchicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch JARVIS Ultimate"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}.exe"; Description: "Launch JARVIS Ultimate"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\README.md"; Description: "Read JARVIS Ultimate documentation"; Flags: shellexec skipifsilent
 
 [UninstallRun]
@@ -73,7 +85,7 @@ Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\logs"""; Flags: runhidden
 
 [Registry]
 ; Auto-start registry entry
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "JARVIS Ultimate"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "JARVIS Ultimate"; ValueData: """{app}\{#MyAppExeName}.exe"""; Tasks: autostart
 
 ; Application settings
 Root: HKCU; Subkey: "Software\{#MyAppName}"; ValueType: none; Flags: uninsdeletekey
