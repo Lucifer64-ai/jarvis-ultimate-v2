@@ -21,7 +21,6 @@ PyQt5==5.15.10
 Pillow>=11.0.0
 pystray==0.19.5
 plyer==2.1.0
-tkinter
 
 # ===== AUTOMATION =====
 schedule==1.2.1
