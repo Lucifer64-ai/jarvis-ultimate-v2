@@ -3,6 +3,7 @@ JARVIS Pixel Eyes Module
 GUI автоматизация для приложений без API
 """
 
+import os
 import numpy as np
 from PIL import Image, ImageGrab
 import pytesseract
@@ -23,7 +24,22 @@ class PixelEyes:
 
     def __init__(self):
         self.confidence_threshold = 0.8
-        pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+        # Auto-detect Tesseract path based on platform
+        import platform
+        import shutil
+        tesseract_path = shutil.which("tesseract")
+        if tesseract_path:
+            pytesseract.pytesseract.tesseract_cmd = tesseract_path
+        elif platform.system() == "Windows":
+            # Common Windows installation paths
+            for path in [
+                r'C:\Program Files\Tesseract-OCR\tesseract.exe',
+                r'C:\Program Files (x86)\Tesseract-OCR\tesseract.exe',
+                r'C:\Users\{}\AppData\Local\Programs\Tesseract-OCR\tesseract.exe'.format(os.getenv('USERNAME', '')),
+            ]:
+                if os.path.exists(path):
+                    pytesseract.pytesseract.tesseract_cmd = path
+                    break
 
     def _check_pyautogui(self):
         """Проверить доступность pyautogui."""

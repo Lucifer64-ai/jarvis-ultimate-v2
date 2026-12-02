@@ -101,7 +101,24 @@ class StreamingTTS:
                     time.sleep(0.1)
 
         except ImportError:
-            print("⚠️ pygame не установлен")
+            print("⚠️ pygame не установлен. Установите: pip install pygame")
+            # Fallback: сохраняем в файл
+            import tempfile
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+                f.write(audio_data)
+                print(f"🎵 Аудио сохранено в: {f.name}")
+                # Пытаемся воспроизвести через системный плеер
+                try:
+                    import platform
+                    import subprocess
+                    if platform.system() == "Windows":
+                        subprocess.Popen(["start", "", f.name], shell=True)
+                    elif platform.system() == "Darwin":
+                        subprocess.Popen(["open", f.name])
+                    else:
+                        subprocess.Popen(["xdg-open", f.name])
+                except Exception:
+                    pass
         except Exception as e:
             print(f"❌ Ошибка воспроизведения: {e}")
 

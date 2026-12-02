@@ -4,6 +4,8 @@
 
 import subprocess
 import psutil
+import platform
+import os
 from typing import Dict, List, Optional
 
 
@@ -13,6 +15,13 @@ class ProcessManager:
     def __init__(self, brain):
         self.brain = brain
         self.logger = brain.logger
+        self._disk_path = self._get_disk_path()
+
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
 
     def list_processes(self, limit: int = 20) -> Dict:
         """Получить список запущенных процессов."""
@@ -112,7 +121,7 @@ class ProcessManager:
         try:
             cpu_percent = psutil.cpu_percent(interval=1)
             memory = psutil.virtual_memory()
-            disk = psutil.disk_usage('/')
+            disk = psutil.disk_usage(self._disk_path)
 
             return {
                 "status": "ok",

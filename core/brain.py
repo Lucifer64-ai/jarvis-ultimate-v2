@@ -289,6 +289,15 @@ class JarvisBrain:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модуля Holographic HUD: {e}")
             self.holographic_hud = None
+
+        # System Control (полное управление компьютером)
+        try:
+            from modules.system_control import SystemControlModule
+            self.system_control = SystemControlModule(self)
+            self.logger.info("Модуль System Control загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля System Control: {e}")
+            self.system_control = None
     def _init_voice(self):
         """Инициализация голосовых модулей."""
         # Voice Speaker (синтез речи)
@@ -405,6 +414,13 @@ class JarvisBrain:
                 if method:
                     return method()
             return {"status": "error", "message": "Модуль network недоступен"}
+
+        elif module_name == "sysctrl":
+            if self.system_control:
+                method = getattr(self.system_control, method_name, None)
+                if method:
+                    return method()
+            return {"status": "error", "message": "Модуль sysctrl недоступен"}
 
         return {"status": "error", "message": f"Неизвестный модуль: {module_name}"}
 
@@ -688,6 +704,226 @@ class JarvisBrain:
                 self.holographic_hud.stop()
                 return {"status": "ok", "message": "HUD скрыт"}
             return {"status": "ok", "message": "HUD запущен в фоновом режиме"}
+
+        # === System Control (полное управление компьютером) ===
+        if any(word in text_lower for word in ["выключи компьютер", "выключи пк", "заверши работу"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.shutdown()
+
+        if any(word in text_lower for word in ["перезагрузи компьютер", "перезагрузи пк", "рестарт"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.restart()
+
+        if any(word in text_lower for word in ["отмени выключение", "отмена выключения"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.cancel_shutdown()
+
+        if any(word in text_lower for word in ["заблокируй экран", "заблокируй компьютер", "лок"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.lock_screen()
+
+        if any(word in text_lower for word in ["спящий режим", "усни", "сон"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.sleep()
+
+        if any(word in text_lower for word in ["гибернация", "гибернацию"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.hibernate()
+
+        if any(word in text_lower for word in ["выход из системы", "выйти из системы", "logoff"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.logoff()
+
+        # Управление громкостью
+        if any(word in text_lower for word in ["громче", "увеличь громкость", "добавь звука"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.volume_up()
+
+        if any(word in text_lower for word in ["тише", "уменьши громкость", "убавь звук"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.volume_down()
+
+        if any(word in text_lower for word in ["выключи звук", "без звука", "мьют", "mute"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.mute()
+
+        if "включи звук" in text_lower or "анмьют" in text_lower:
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.mute(False)
+
+        # Яркость экрана
+        if any(word in text_lower for word in ["яркость", "ярче", "тусклее"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            match = re.search(r'(\d+)', text_lower)
+            if match:
+                level = int(match.group(1))
+                return self.system_control.set_brightness(level)
+            if "ярче" in text_lower or "увеличь" in text_lower:
+                return self.system_control.set_brightness(80)
+            if "тусклее" in text_lower or "уменьши" in text_lower:
+                return self.system_control.set_brightness(30)
+            # Просто спросить текущую яркость
+            return self.system_control.get_brightness()
+
+        # Монитор
+        if any(word in text_lower for word in ["выключи монитор", "монитор выкл"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.set_display_power("off")
+
+        if any(word in text_lower for word in ["включи монитор", "монитор вкл"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.set_display_power("on")
+
+        # Процессы
+        if any(word in text_lower for word in ["список процессов", "процессы", "что работает"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.list_processes(limit=15)
+
+        if any(word in text_lower for word in ["убеди процесс", "закрой процесс", "уничтожь процесс"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            # Извлечь имя процесса после ключевых слов
+            for kw in ["убеди процесс", "закрой процесс", "уничтожь процесс"]:
+                if kw in text_lower:
+                    proc_name = text_lower.replace(kw, "").strip()
+                    break
+            if proc_name:
+                return self.system_control.kill_process(proc_name)
+            return {"status": "error", "message": "Укажите имя процесса"}
+
+        # Сеть
+        if any(word in text_lower for word in ["мой ip", "публичный ip", "внешний ip"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.get_public_ip()
+
+        if any(word in text_lower for word in ["очисти dns", "сбрось dns", "flush dns"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.flush_dns()
+
+        if "пропингуй" in text_lower or "пинг" in text_lower:
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            match = re.search(r'(?:пропингуй|пинг)\s+(\S+)', text_lower)
+            host = match.group(1) if match else "google.com"
+            return self.system_control.ping(host)
+
+        # Диски
+        if any(word in text_lower for word in ["диски", "диск", "место на диске"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.list_drives()
+
+        # Батарея
+        if any(word in text_lower for word in ["батарея", "заряд", "батарею"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.get_battery()
+
+        # Системная информация
+        if any(word in text_lower for word in ["системная информация", "информация о системе", "спецификации"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.get_system_info()
+
+        # Окна
+        if any(word in text_lower for word in ["список окон", "окна", "какие окна открыты"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.list_windows()
+
+        if any(word in text_lower for word in ["сверни все окна", "сверни все", "покажи рабочий стол"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.minimize_all()
+
+        # Автозапуск
+        if any(word in text_lower for word in ["автозапуск включи", "добавь в автозапуск"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.autostart_enable()
+
+        if any(word in text_lower for word in ["автозапуск выключи", "убери из автозапуска"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.autostart_disable()
+
+        if any(word in text_lower for word in ["статус автозапуска", "автозапуск статус"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.autostart_status()
+
+        # Скриншот
+        if any(word in text_lower for word in ["скриншот", "снимок экрана", "сделай скриншот"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            return self.system_control.screenshot()
+
+        # Клавиатура/мышь
+        if any(word in text_lower for word in ["нажми клавишу", "нажми кнопку"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            match = re.search(r'нажми (?:клавишу|кнопку)\s+(\S+)', text_lower)
+            if match:
+                return self.system_control.key_press(match.group(1))
+            return {"status": "error", "message": "Укажите клавишу"}
+
+        if any(word in text_lower for word in ["горячие клавиши", "хоткей", "hotkey", "комбинация клавиш"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            # Ищем комбинацию типа "ctrl+c", "alt+f4" и т.д.
+            match = re.search(r'(?:хоткей|горячие клавиши|комбинация)\s+(.+)', text_lower)
+            if match:
+                keys = [k.strip() for k in match.group(1).replace(' ', '').split('+')]
+                return self.system_control.hotkey(*keys)
+            return {"status": "error", "message": "Укажите комбинацию (например: ctrl+c)"}
+
+        if any(word in text_lower for word in ["введи текст", "напечатай", "набери"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            match = re.search(r'(?:введи текст|напечатай|набери)\s+(.+)', text_lower)
+            if match:
+                return self.system_control.type_text(match.group(1))
+            return {"status": "error", "message": "Укажите текст для ввода"}
+
+        # Реестр
+        if any(word in text_lower for word in ["реестр прочитай", "прочитай реестр"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            # Нужен более сложный парсинг, пока просто заглушка
+            return {"status": "error", "message": "Укажите: реестр прочитай HKCU путь имя"}
+
+        # Wake on LAN
+        if any(word in text_lower for word in ["разбуди компьютер", "wake on lan", "wol"]):
+            if not self.system_control:
+                return {"status": "error", "message": "System Control недоступен"}
+            import re
+            match = re.search(r'(?:разбуди|wol)\s+([0-9a-fA-F:.-]+)', text_lower)
+            if match:
+                return self.system_control.wake_on_lan(match.group(1))
+            return {"status": "error", "message": "Укажите MAC адрес"}
 
         if any(word in text_lower for word in ["запусти", "открой"]):
             if self.app_launcher:
