@@ -11,127 +11,156 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
 
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: 'x64'
+          cache: 'pip'
 
-    - name: Cache pip packages
-      uses: actions/cache@v4
-      with:
-        path: ~\AppData\Local\pip\Cache
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-        restore-keys: |
-          ${{ runner.os }}-pip-
+      - name: Install system dependencies
+        run: |
+          choco install innosetup --version=6.2.2 -y --no-progress
+          choco install upx -y --no-progress
+          refreshenv
+        shell: pwsh
 
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip setuptools wheel
-        pip install pyinstaller
-        pip install -r requirements.txt
-        pip install python-dotenv
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+        shell: pwsh
 
-        # Критические зависимости - должны установиться
-        Write-Host "Installing critical dependencies..."
-        pip install torch --index-url https://download.pytorch.org/whl/cpu
-        pip install openai-whisper
-        pip install PyQt5
+      - name: Build EXE with PyInstaller
+        run: |
+          cd build
+          pyinstaller jarvis.spec --clean --noconfirm
+        shell: pwsh
 
-        # Проверяем установку критических библиотек
-        python -c "import torch; print(f'PyTorch {torch.__version__} installed')"
-        python -c "import whisper; print('Whisper installed')"
-        python -c "import PyQt5; print('PyQt5 installed')"
-
-        # Опциональные Windows-специфичные библиотеки
-        pip install pywin32 || Write-Host "pywin32 skipped (optional)"
-        pip install pycaw || Write-Host "pycaw skipped (optional)"
-        pip install WMI || Write-Host "WMI skipped (optional)"
-        pip install pyaudio --only-binary :all: || pip install pyaudio || Write-Host "PyAudio skipped (optional)"
-      shell: pwsh
-
-    - name: Build EXE with PyInstaller
-      run: |
-        cd build
-        pyinstaller jarvis.spec --clean --noconfirm
-      shell: pwsh
-
-    - name: Prepare installer package
-      run: |
-        New-Item -ItemType Directory -Force -Path installer\package | Out-Null
-
-        if (Test-Path "build\dist\JARVIS.exe") {
-          Copy-Item build\dist\JARVIS.exe installer\package\JARVIS.exe -Force
-          Write-Host "EXE copied"
-        } elseif (Test-Path "build\dist\JARVIS\JARVIS.exe") {
-          Copy-Item build\dist\JARVIS\JARVIS.exe installer\package\JARVIS.exe -Force
-          Write-Host "EXE copied from build/dist/JARVIS"
-        } elseif (Test-Path "dist\JARVIS.exe") {
-          Copy-Item dist\JARVIS.exe installer\package\JARVIS.exe -Force
-          Write-Host "EXE copied from dist"
-        } elseif (Test-Path "dist\JARVIS\JARVIS.exe") {
-          Copy-Item dist\JARVIS\JARVIS.exe installer\package\JARVIS.exe -Force
-          Write-Host "EXE copied from dist/JARVIS"
-        }
-
-        $folders = @('ai', 'core', 'modules', 'voice', 'ui', 'smart_home', 'automation', 'hardware', 'hud', 'mobile', 'scripts', 'assets')
-        foreach ($folder in $folders) {
-          if (Test-Path $folder) {
-            Copy-Item -Recurse -Force $folder installer\package\$folder
-            Write-Host "Copied $folder"
+      - name: Verify executable
+        run: |
+          $exePaths = @(
+            "build\dist\JARVIS\JARVIS.exe",
+            "dist\JARVIS\JARVIS.exe"
+          )
+          $found = $false
+          foreach ($path in $exePaths) {
+            if (Test-Path $path) {
+              $size = (Get-Item $path).Length / 1MB
+              Write-Host "✅ Executable found: $path ($([math]::Round($size, 1)) MB)"
+              $found = $true
+              break
+            }
           }
-        }
+          if (-not $found) {
+            Write-Error "❌ Executable not found in expected locations"
+            exit 1
+          }
+        shell: pwsh
 
-        if (Test-Path "config.json") { Copy-Item config.json installer\package\ }
-        if (Test-Path ".env.example") { Copy-Item .env.example installer\package\.env }
-        if (Test-Path "requirements.txt") { Copy-Item requirements.txt installer\package\ }
-        if (Test-Path "README.md") { Copy-Item README.md installer\package\ }
-        if (Test-Path "LICENSE") { Copy-Item LICENSE installer\package\ }
+      - name: Prepare installer package
+        run: |
+          python build.py --only-installer
+        shell: pwsh
 
-        Write-Host "Package prepared"
-        Get-ChildItem installer\package -Recurse | Measure-Object | Select-Object -ExpandProperty Count
-      shell: pwsh
+      - name: Verify installer package
+        run: |
+          $pkg = "installer\package"
+          if (Test-Path "$pkg\JARVIS.exe") {
+            $count = (Get-ChildItem $pkg -Recurse).Count
+            Write-Host "✅ Package ready: $count items"
+            Get-ChildItem $pkg -Directory | ForEach-Object { Write-Host "  Dir: $($_.Name)" }
+          } else {
+            Write-Error "❌ Package missing JARVIS.exe"
+            exit 1
+          }
+        shell: pwsh
 
-    - name: Upload package artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: JARVIS-Package
-        path: installer/package/
-        retention-days: 30
+      - name: Build Installer with Inno Setup
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc installer\jarvis_installer.iss
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Inno Setup compilation failed"
+            exit 1
+          }
+        shell: pwsh
 
-    - name: Build Installer with Inno Setup
-      run: |
-        choco install innosetup -y --no-progress
-        Write-Host "Inno Setup installed"
+      - name: Verify installer
+        run: |
+          $installers = Get-ChildItem installer\output\*.exe
+          if ($installers.Count -gt 0) {
+            foreach ($inst in $installers) {
+              $size = $inst.Length / 1MB
+              Write-Host "✅ Installer: $($inst.Name) ($([math]::Round($size, 1)) MB)"
+            }
+          } else {
+            Write-Error "❌ No installer found in output"
+            exit 1
+          }
+        shell: pwsh
 
-        & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\jarvis_installer.iss
-        Write-Host "Installer built"
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-EXE-${{ github.run_number }}
+          path: |
+            build/dist/JARVIS/JARVIS.exe
+            dist/JARVIS/JARVIS.exe
+          retention-days: 30
 
-        if (Test-Path "installer\output\*.exe") {
-          Write-Host "Installer created successfully"
-          Get-ChildItem installer\output\*.exe | ForEach-Object { Write-Host "  $($_.Name) - $([math]::Round($_.Length / 1MB, 2)) MB" }
-        } else {
-          Write-Error "Installer not created"
-        }
-      shell: pwsh
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-Installer-${{ github.run_number }}
+          path: installer/output/*.exe
+          retention-days: 30
 
-    - name: Upload Installer
-      uses: actions/upload-artifact@v4
-      with:
-        name: JARVIS-Installer
-        path: installer/output/JARVIS_Ultimate_Setup_*.exe
-        retention-days: 30
+      - name: Create Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: JARVIS Ultimate ${{ github.ref_name }}
+          body: |
+            ## JARVIS Ultimate ${{ github.ref_name }}
 
-    - name: Create Release (on tag)
-      if: startsWith(github.ref, 'refs/tags/')
-      uses: softprops/action-gh-release@v2
-      with:
-        files: installer/output/JARVIS_Ultimate_Setup_*.exe
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            ### 📦 Downloads
+            - **JARVIS.exe** — Portable executable
+            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer
+
+            ### 🔧 Installation
+            1. Run the installer (requires Administrator)
+            2. Configure `.env` in installation folder with your API keys
+            3. Launch from Start Menu or Desktop shortcut
+
+            ### 🎯 Features
+            - Full system control (volume, brightness, processes, power, network)
+            - Voice commands in Russian/English
+            - AI chat with OpenAI/Ollama
+            - Live dashboard (WebSocket + REST)
+            - Smart Home integration
+
+            ### 📋 Requirements
+            - Windows 10/11 x64
+            - Administrator rights for installation
+
+          draft: false
+          prerelease: false
+          files: |
+            build/dist/JARVIS/JARVIS.exe
+            dist/JARVIS/JARVIS.exe
+            installer/output/*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
