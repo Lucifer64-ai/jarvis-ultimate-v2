@@ -56,17 +56,8 @@ Name: "cleanmode"; Description: "Enable Clean Desktop mode by default"; GroupDes
 
 [Files]
 ; Main Application - all files from installer/package (copied from build/dist)
+; Single recursive copy handles all files and subdirectories
 Source: "package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Exclude package directory itself from being copied as a folder
-Source: "package\JARVIS.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "package\config.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "package\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "package\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\logs\*"; DestDir: "{app}\logs"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\plugins\*"; DestDir: "{app}\plugins"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\backups\*"; DestDir: "{app}\backups"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}.exe"
