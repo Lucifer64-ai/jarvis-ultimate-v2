@@ -75,7 +75,6 @@ a = Analysis(
         'tkinter',
         'tkinter.ttk',
         'tkinter.messagebox',
-        'tkinter.canvas',
         # AI & ML
         'openai',
         'sklearn',

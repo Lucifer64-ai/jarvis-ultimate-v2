@@ -28,7 +28,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          choco install innosetup --version=6.2.2 -y --no-progress
+          choco install innosetup -y --no-progress --allow-downgrade
           choco install upx -y --no-progress
           refreshenv
         shell: pwsh
@@ -41,17 +41,16 @@ jobs:
 
       - name: Build EXE with PyInstaller
         run: |
-          cd build
-          pyinstaller jarvis.spec --clean --noconfirm
+          pyinstaller build/jarvis.spec --clean --noconfirm
         shell: pwsh
 
       - name: Verify executable
         run: |
           $exePaths = @(
-            "build\dist\JARVIS.exe",
-            "build\dist\JARVIS\JARVIS.exe",
+            "dist\JARVIS\JARVIS.exe",
             "dist\JARVIS.exe",
-            "dist\JARVIS\JARVIS.exe"
+            "build\dist\JARVIS\JARVIS.exe",
+            "build\dist\JARVIS.exe"
           )
           $found = $false
           foreach ($path in $exePaths) {
@@ -64,7 +63,7 @@ jobs:
           }
           if (-not $found) {
             Write-Error "❌ Executable not found in expected locations"
-            Get-ChildItem build\dist, dist -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+            Get-ChildItem dist, build\dist -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
             exit 1
           }
         shell: pwsh
@@ -119,10 +118,8 @@ jobs:
         with:
           name: JARVIS-EXE-${{ github.run_number }}
           path: |
-            build/dist/JARVIS.exe
-            build/dist/JARVIS/JARVIS.exe
-            dist/JARVIS.exe
             dist/JARVIS/JARVIS.exe
+            dist/JARVIS.exe
           retention-days: 30
 
       - name: Upload installer artifact
@@ -164,8 +161,8 @@ jobs:
           draft: false
           prerelease: false
           files: |
-            build/dist/JARVIS/JARVIS.exe
             dist/JARVIS/JARVIS.exe
+            dist/JARVIS.exe
             installer/output/*.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
