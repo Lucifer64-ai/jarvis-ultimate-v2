@@ -25,7 +25,7 @@ class Builder:
 
     def clean(self):
         """Clean build artifacts"""
-        print("🧹 Cleaning previous build artifacts...")
+        print("[INFO] Cleaning previous build artifacts...")
         for dir_path in [self.build_dir / "JARVIS", self.dist_dir / "JARVIS"]:
             if dir_path.exists():
                 shutil.rmtree(dir_path)
@@ -49,7 +49,7 @@ class Builder:
         
         icon_path = self.assets_dir / "jarvis.ico"
         if not icon_path.exists():
-            print("🎨 Creating default icon...")
+            print("[INFO] Creating default icon...")
             self._create_default_icon(icon_path)
 
     def _create_default_icon(self, icon_path: Path):
@@ -108,7 +108,7 @@ class Builder:
                 format='ICO',
                 sizes=[img.size for img in images]
             )
-            print(f"   ✅ Icon created: {icon_path}")
+            print(f"   [OK] Icon created: {icon_path}")
             
         except ImportError:
             print("   ⚠️ PIL not available, creating placeholder icon file")
@@ -124,11 +124,11 @@ class Builder:
         
         self.create_assets()
         
-        print("🔨 Building executable with PyInstaller...")
+        print("[INFO] Building executable with PyInstaller...")
         
         # Check if spec file exists
         if not self.spec_file.exists():
-            print(f"❌ Spec file not found: {self.spec_file}")
+            print(f"[ERROR] Spec file not found: {self.spec_file}")
             return False
         
         # Read and potentially modify spec for debug mode
@@ -154,21 +154,21 @@ class Builder:
         result = subprocess.run(cmd, cwd=self.project_root)
         
         if result.returncode != 0:
-            print("❌ PyInstaller build failed!")
+            print("[ERROR] PyInstaller build failed!")
             return False
         
         # Check if executable was created
         exe_path = self.dist_dir / "JARVIS" / "JARVIS.exe"
         if exe_path.exists():
-            print(f"✅ Executable created: {exe_path}")
+            print(f"[OK] Executable created: {exe_path}")
             return True
         else:
-            print("❌ Executable not found after build!")
+            print("[ERROR] Executable not found after build!")
             return False
 
     def prepare_installer_files(self):
         """Prepare files for Inno Setup installer"""
-        print("📦 Preparing installer package...")
+        print("[INFO] Preparing installer package...")
         
         # Create package directory structure
         package_dir = self.installer_dir / "package"
@@ -186,9 +186,9 @@ class Builder:
                 else:
                     shutil.copytree(item, package_dir / item.name, dirs_exist_ok=True)
                     print(f"   Copied dir: {item.name}")
-            print(f"   ✅ Copied all files from {dist_jarvis}")
+            print(f"   [OK] Copied all files from {dist_jarvis}")
         else:
-            print(f"❌ Distribution directory not found: {dist_jarvis}")
+            print(f"[ERROR] Distribution directory not found: {dist_jarvis}")
             return False
         
         # Ensure required directories exist
@@ -196,16 +196,16 @@ class Builder:
             (package_dir / dir_name).mkdir(exist_ok=True)
             print(f"   Created dir: {dir_name}")
         
-        print(f"✅ Installer package ready: {package_dir}")
+        print(f"[OK] Installer package ready: {package_dir}")
         return True
 
     def build_installer(self):
         """Build Windows installer using Inno Setup"""
-        print("📦 Building Windows installer...")
+        print("[INFO] Building Windows installer...")
         
         iss_file = self.installer_dir / "jarvis_installer.iss"
         if not iss_file.exists():
-            print(f"❌ Inno Setup script not found: {iss_file}")
+            print(f"[ERROR] Inno Setup script not found: {iss_file}")
             return False
         
         # Find ISCC (Inno Setup Compiler)
@@ -230,7 +230,7 @@ class Builder:
                     break
         
         if not iscc:
-            print("❌ Inno Setup Compiler (ISCC) not found!")
+            print("[ERROR] Inno Setup Compiler (ISCC) not found!")
             print("   Please install Inno Setup from https://jrsoftware.org/isdl.php")
             return False
         
@@ -246,16 +246,16 @@ class Builder:
         result = subprocess.run(cmd, cwd=self.installer_dir)
         
         if result.returncode != 0:
-            print("❌ Inno Setup build failed!")
+            print("[ERROR] Inno Setup build failed!")
             return False
         
         # Find created installer
         installers = list(output_dir.glob("*.exe"))
         if installers:
-            print(f"✅ Installer created: {installers[0]}")
+            print(f"[OK] Installer created: {installers[0]}")
             return True
         else:
-            print("❌ Installer not found in output directory!")
+            print("[ERROR] Installer not found in output directory!")
             return False
 
     def build_all(self, clean: bool = True, debug: bool = False, skip_installer: bool = False):
@@ -280,7 +280,7 @@ class Builder:
         
         print()
         print("=" * 50)
-        print("  ✅ BUILD COMPLETE!")
+        print("  [OK] BUILD COMPLETE!")
         print("=" * 50)
         print(f"  Executable: {self.dist_dir / 'JARVIS' / 'JARVIS.exe'}")
         if not skip_installer:
