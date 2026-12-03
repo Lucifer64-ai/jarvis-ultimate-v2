@@ -48,7 +48,9 @@ jobs:
       - name: Verify executable
         run: |
           $exePaths = @(
+            "build\dist\JARVIS.exe",
             "build\dist\JARVIS\JARVIS.exe",
+            "dist\JARVIS.exe",
             "dist\JARVIS\JARVIS.exe"
           )
           $found = $false
@@ -62,6 +64,7 @@ jobs:
           }
           if (-not $found) {
             Write-Error "❌ Executable not found in expected locations"
+            Get-ChildItem build\dist, dist -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
             exit 1
           }
         shell: pwsh
@@ -116,7 +119,9 @@ jobs:
         with:
           name: JARVIS-EXE-${{ github.run_number }}
           path: |
+            build/dist/JARVIS.exe
             build/dist/JARVIS/JARVIS.exe
+            dist/JARVIS.exe
             dist/JARVIS/JARVIS.exe
           retention-days: 30
 
