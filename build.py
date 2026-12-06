@@ -166,8 +166,8 @@ class Builder:
             print("[ERROR] Executable not found after build!")
             return False
 
-    def prepare_installer_files(self):
-        """Prepare files for Inno Setup installer"""
+    def prepare_installer_files(self, create_internal_zip: bool = False):
+        """Prepare files for Inno Setup installer (launcher only, _internal downloaded at install time)"""
         print("[INFO] Preparing installer package...")
         
         # Create package directory structure
@@ -176,17 +176,17 @@ class Builder:
             shutil.rmtree(package_dir)
         package_dir.mkdir(parents=True)
         
-        # Copy executable and all dist/JARVIS contents
+        # Copy only launcher and minimal files (not _internal)
         dist_jarvis = self.dist_dir / "JARVIS"
         if dist_jarvis.exists():
             for item in dist_jarvis.iterdir():
                 if item.is_file():
                     shutil.copy2(item, package_dir / item.name)
                     print(f"   Copied: {item.name}")
-                else:
+                elif item.name != "_internal":  # Skip _internal - will be downloaded
                     shutil.copytree(item, package_dir / item.name, dirs_exist_ok=True)
                     print(f"   Copied dir: {item.name}")
-            print(f"   [OK] Copied all files from {dist_jarvis}")
+            print(f"   [OK] Copied launcher files from {dist_jarvis}")
         else:
             print(f"[ERROR] Distribution directory not found: {dist_jarvis}")
             return False
@@ -196,8 +196,45 @@ class Builder:
             (package_dir / dir_name).mkdir(exist_ok=True)
             print(f"   Created dir: {dir_name}")
         
+        # Optionally create JARVIS_internal.zip for GitHub Releases
+        if create_internal_zip:
+            self.create_internal_zip(package_dir)
+        
         print(f"[OK] Installer package ready: {package_dir}")
         return True
+    
+    def create_internal_zip(self, package_dir: Path):
+        """Create JARVIS_internal.zip from dist/JARVIS/_internal for GitHub Releases"""
+        import zipfile
+        
+        internal_src = self.dist_dir / "JARVIS" / "_internal"
+        zip_path = package_dir / "JARVIS_internal.zip"
+        
+        if not internal_src.exists():
+            print(f"   ⚠️ _internal directory not found: {internal_src}")
+            return False
+        
+        print(f"   Creating {zip_path.name}...")
+        try:
+            with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+                for root, dirs, files in os.walk(internal_src):
+                    for file in files:
+                        file_path = Path(root) / file
+                        arcname = file_path.relative_to(internal_src)
+                        zf.write(file_path, arcname)
+            
+            size_mb = zip_path.stat().st_size / (1024 * 1024)
+            print(f"   [OK] Created JARVIS_internal.zip ({size_mb:.1f} MB)")
+            
+            # Also copy to installer output for easy access
+            output_dir = self.installer_dir / "output"
+            output_dir.mkdir(exist_ok=True)
+            shutil.copy2(zip_path, output_dir / "JARVIS_internal.zip")
+            print(f"   [OK] Copied to installer/output/")
+            return True
+        except Exception as e:
+            print(f"   [ERROR] Failed to create zip: {e}")
+            return False
 
     def build_installer(self):
         """Build Windows installer using Inno Setup"""
@@ -258,7 +295,7 @@ class Builder:
             print("[ERROR] Installer not found in output directory!")
             return False
 
-    def build_all(self, clean: bool = True, debug: bool = False, skip_installer: bool = False):
+    def build_all(self, clean: bool = True, debug: bool = False, skip_installer: bool = False, create_internal_zip: bool = False):
         """Run complete build process"""
         print("=" * 50)
         print("  JARVIS Ultimate Build System")
@@ -270,7 +307,7 @@ class Builder:
             return False
         
         # Step 2: Prepare installer files
-        if not self.prepare_installer_files():
+        if not self.prepare_installer_files(create_internal_zip=create_internal_zip):
             return False
         
         # Step 3: Build installer (optional)
@@ -287,6 +324,11 @@ class Builder:
             installers = list((self.installer_dir / "output").glob("*.exe"))
             if installers:
                 print(f"  Installer:  {installers[0]}")
+        if create_internal_zip:
+            zip_path = self.installer_dir / "output" / "JARVIS_internal.zip"
+            if zip_path.exists():
+                size_mb = zip_path.stat().st_size / (1024 * 1024)
+                print(f"  Internal zip: {zip_path} ({size_mb:.1f} MB)")
         return True
 
 
@@ -298,6 +340,7 @@ def main():
     parser.add_argument("--skip-installer", action="store_true", help="Skip Inno Setup installer creation")
     parser.add_argument("--only-exe", action="store_true", help="Only build executable")
     parser.add_argument("--only-installer", action="store_true", help="Only build installer (requires existing exe)")
+    parser.add_argument("--create-internal-zip", action="store_true", help="Create JARVIS_internal.zip for GitHub Releases")
     
     args = parser.parse_args()
     
@@ -305,12 +348,12 @@ def main():
     builder = Builder(project_root)
     
     if args.only_installer:
-        builder.prepare_installer_files()
+        builder.prepare_installer_files(create_internal_zip=args.create_internal_zip)
         builder.build_installer()
     elif args.only_exe:
         builder.build_executable(clean=args.clean, debug=args.debug)
     else:
-        builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer)
+        builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer, create_internal_zip=args.create_internal_zip)
 
 
 if __name__ == "__main__":

@@ -35,13 +35,25 @@ _add_data('../scripts', 'scripts')
 _add_data('../plugins', 'plugins')
 _add_data('../hardware', 'hardware')
 _add_data('../data', 'data')
-if os.path.isdir(assets_dir):
-    _add_data('../assets', 'assets')
+_add_data('../assets', 'assets')
 
-# Иконка — только если файл существует
-icon_path = os.path.join(assets_dir, 'jarvis.ico') if os.path.isdir(assets_dir) else None
-if icon_path and not os.path.isfile(icon_path):
-    icon_path = None
+# Иконка — создаем если нет
+icon_path = os.path.join(assets_dir, 'jarvis.ico')
+if not os.path.isfile(icon_path):
+    # Создаем простую иконку если нет
+    try:
+        from PIL import Image, ImageDraw
+        os.makedirs(assets_dir, exist_ok=True)
+        img = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        # Рисуем простую иконку JARVIS
+        draw.ellipse([16, 16, 240, 240], outline=(0, 200, 255), width=8)
+        draw.ellipse([48, 48, 208, 208], outline=(0, 255, 255), width=4)
+        draw.ellipse([96, 96, 160, 160], fill=(0, 255, 255, 200))
+        draw.ellipse([112, 112, 144, 144], fill=(255, 255, 255))
+        img.save(icon_path, format='ICO', sizes=[(16,16), (32,32), (48,48), (64,64), (128,128), (256,256)])
+    except Exception:
+        icon_path = None
 
 a = Analysis(
     ['../main.py'],
@@ -52,6 +64,8 @@ a = Analysis(
         # Core audio / TTS
         'pyttsx3',
         'speech_recognition',
+        'pyttsx3.drivers',
+        'pyttsx3.drivers.sapi5',
         # System monitoring
         'psutil',
         'cpuinfo',
@@ -60,30 +74,44 @@ a = Analysis(
         'win32con',
         'win32api',
         'win32security',
+        'win32process',
+        'win32event',
+        'win32file',
         'pywintypes',
         'pycaw',
         'comtypes',
+        'comtypes.gen',
         'send2trash',
         'win10toast',
+        'win10toast_click',
         # UI
         'pystray',
         'PIL',
         'PIL.Image',
         'PIL.ImageDraw',
         'PIL.ImageGrab',
+        'PIL.ImageTk',
+        'PIL._tkinter_finder',
         'plyer',
+        'plyer.platforms.win',
         'tkinter',
         'tkinter.ttk',
         'tkinter.messagebox',
+        'tkinter.filedialog',
+        'tkinter.colorchooser',
         # AI & ML
         'openai',
         'sklearn',
         'sklearn.svm',
         'sklearn.pipeline',
         'sklearn.feature_extraction',
+        'sklearn.preprocessing',
+        'sklearn.model_selection',
         'joblib',
         'numpy',
         'scipy',
+        'scipy.sparse',
+        'scipy.special',
         # Network & Smart Home
         'aiohttp',
         'websockets',
@@ -91,26 +119,128 @@ a = Analysis(
         'paho.mqtt.client',
         # Environment
         'dotenv',
+        'python_dotenv',
         # QR-code
         'qrcode',
         'qrcode.image.pil',
+        'qrcode.image.svg',
         # Computer Vision
         'cv2',
         'pytesseract',
         # Audio
         'sounddevice',
+        'soundfile',
         'pygame',
+        'pygame._sdl2',
         # File Organizer
         'watchdog',
         'watchdog.observers',
         'watchdog.events',
+        'watchdog.observers.api',
         # Face Recognition
         'face_recognition',
+        'face_recognition_models',
+        'dlib',
         # HTTP / SSL
         'urllib3',
         'certifi',
         'charset_normalizer',
         'idna',
+        # JARVIS modules
+        'core',
+        'core.brain',
+        'core.config',
+        'core.websocket_server',
+        'core.qr_connection',
+        'core.event_bus',
+        'core.plugin_manager',
+        'modules',
+        'modules.system_control',
+        'modules.system_monitor',
+        'modules.voice_personality',
+        'modules.user_memory',
+        'modules.proactive_assistant',
+        'modules.face_recognition',
+        'modules.file_organizer',
+        'modules.smart_home',
+        'modules.network_manager',
+        'modules.macro_automation',
+        'modules.holographic_hud',
+        'modules.desktop_control',
+        'modules.wake_word_service',
+        'modules.toast_notifications',
+        'modules.weather',
+        'modules.news',
+        'modules.process_manager',
+        'modules.registry',
+        'modules.screen_analyzer',
+        'modules.hardware',
+        'modules.power',
+        'modules.mouse_control',
+        'modules.keyboard_lighting',
+        'ai',
+        'ai.vision',
+        'ai.pixel_eyes',
+        'ai.wake_word',
+        'ai.browser_automation',
+        'ai.hybrid_intent',
+        'ai.confirmation_shell',
+        'ai.subagent_orchestration',
+        'ai.streaming_tts',
+        'ai.live_dashboard',
+        'ai.plugin_ecosystem',
+        'ai.learning_manager',
+        'ai.context_manager',
+        'ai.chatgpt_integration',
+        'ai.ollama_integration',
+        'ai.local_llm',
+        'ai.llm_router',
+        'ai.ml_engine',
+        'ai.adaptive_ml',
+        'ai.pattern_recognizer',
+        'ai.optimization_agents',
+        'ui',
+        'ui.main_window',
+        'ui.holographic_hud',
+        'ui.tray',
+        'ui.settings_window',
+        'ui.notifications',
+        'ui.env_editor',
+        'voice',
+        'voice.recognizer',
+        'voice.speaker',
+        'voice.listener',
+        'voice.commands',
+        'voice.command_processor',
+        'automation',
+        'automation.macros',
+        'automation.scheduler',
+        'automation.triggers',
+        'smart_home',
+        'smart_home.home_assistant',
+        'smart_home.devices',
+        'smart_home.scenes',
+        'smart_home.sensors',
+        'mobile',
+        'mobile.websocket',
+        'mobile.server',
+        'mobile.auth',
+        'agents',
+        'agents.agent_manager',
+        'agents.base_agent',
+        'agents.ai_service',
+        'agents.programmer',
+        'agents.web_developer',
+        'agents.designer',
+        'agents.data_analyst',
+        'agents.devops',
+        'agents.file_saver',
+        'hardware',
+        'hardware.hardware_manager',
+        'hardware.servo_controller',
+        'hardware.sensor_manager',
+        'hardware.led_controller',
+        'hardware.holographic_display',
     ],
     hookspath=[],
     hooksconfig={},
@@ -155,4 +285,5 @@ coll = COLLECT(
     upx=True,
     upx_exclude=[],
     name='JARVIS',
+    distpath=os.path.join(ROOT_DIR, 'dist'),
 )
