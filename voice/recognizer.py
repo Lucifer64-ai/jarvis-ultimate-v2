@@ -21,10 +21,11 @@ class VoiceRecognizer:
 
         # Настройки
         self.config = brain.config
-        self.engine = self.config.get("voice.engine", "whisper")  # whisper, vosk, speechrecognition
-        self.language = self.config.get("voice.language", "ru-RU")
-        self.sample_rate = self.config.get("voice.sample_rate", 16000)
-        self.channels = self.config.get("voice.channels", 1)
+        voice_config = self.config.get("voice", {})
+        self.engine = voice_config.get("engine", "speechrecognition")  # whisper, vosk, speechrecognition
+        self.language = voice_config.get("language", "ru-RU")
+        self.sample_rate = voice_config.get("sample_rate", 16000)
+        self.channels = voice_config.get("channels", 1)
 
         # Состояние
         self.is_listening = False
