@@ -7,33 +7,33 @@ SpeechRecognition==3.10.0
 python-dotenv==1.0.0
 
 # ===== SYSTEM MONITORING =====
-psutil==5.9.7
-py-cpuinfo==9.0.0
+psutil>=5.9.0,<7.0.0
+py-cpuinfo>=9.0.0,<10.0.0
 
 # ===== NETWORK =====
-requests==2.31.0
-speedtest-cli
-aiohttp==3.9.1
-websockets==12.0
+requests>=2.31.0,<3.0.0
+speedtest-cli>=2.1.0,<3.0.0
+aiohttp>=3.9.0,<4.0.0
+websockets>=12.0,<13.0
 
 # ===== UI =====
 PyQt5==5.15.10
-Pillow>=9.0.0
+Pillow>=9.0.0,<11.0.0
 pystray==0.19.5
 plyer==2.1.0
 
 # ===== AUTOMATION =====
-schedule==1.2.1
-pyautogui==0.9.54
+schedule>=1.2.0,<2.0.0
+pyautogui>=0.9.50,<1.0.0
 
 # ===== AI & ML =====
-openai==1.12.0
-scikit-learn==1.4.0
-joblib==1.3.2
-numpy==1.26.3
-pandas==2.1.4
-matplotlib==3.8.2
-seaborn==0.13.0
+openai>=1.12.0,<2.0.0
+scikit-learn>=1.4.0,<2.0.0
+joblib>=1.3.0,<2.0.0
+numpy>=1.26.0,<2.0.0
+pandas>=2.1.0,<3.0.0
+matplotlib>=3.8.0,<4.0.0
+seaborn>=0.13.0,<1.0.0
 
 # ===== VOICE RECOGNITION (Optional) =====
 # whisper==1.1.10  # OpenAI Whisper (requires ffmpeg)
@@ -52,45 +52,45 @@ setuptools>=68.0.0
 wheel>=0.41.0
 
 # ===== VISION & COMPUTER VISION =====
-opencv-python==4.9.0.80
-pytesseract==0.3.10
+opencv-python>=4.9.0,<5.0.0
+pytesseract>=0.3.10,<1.0.0
 
 # ===== AUDIO / VOICE =====
-sounddevice==0.4.6
-scipy==1.12.0
-pygame==2.5.2
+sounddevice>=0.4.6,<1.0.0
+scipy>=1.12.0,<2.0.0
+pygame>=2.5.0,<3.0.0
 
 # ===== SYSTEM CONTROL =====
-pycaw==20230407
+pycaw>=20230407
 # screen-brightness-control не имеет стабильного релиза на PyPI, используем git или альтернативу
 # screen-brightness-control==1.0.0
 
 # ===== LIVE DASHBOARD =====
-fastapi==0.109.2
-uvicorn==0.27.1
+fastapi>=0.109.0,<1.0.0
+uvicorn>=0.27.0,<1.0.0
 
 # ===== QR-CODE =====
-qrcode[pil]>=7.4.2
+qrcode[pil]>=7.4.0,<8.0.0
 
 # ===== WINDOWS-SPECIFIC =====
-pywin32==306
-comtypes==1.2.1
-send2trash==1.8.2
-win10toast==0.9
-win10toast-click==0.1.1
+pywin32>=306
+comtypes>=1.2.0,<2.0.0
+send2trash>=1.8.0,<2.0.0
+win10toast>=0.9,<1.0.0
+win10toast-click>=0.1.2,<1.0.0
 
 # ===== FILE ORGANIZER (watchdog) =====
-watchdog==3.0.0
+watchdog>=3.0.0,<4.0.0
 
 # ===== PLUGIN ECOSYSTEM =====
-google-api-python-client==2.118.0
-google-auth-httplib2==0.2.0
-google-auth-oauthlib==1.2.0
-slack-sdk==3.27.1
-notion-client==2.2.1
+google-api-python-client>=2.118.0,<3.0.0
+google-auth-httplib2>=0.2.0,<1.0.0
+google-auth-oauthlib>=1.2.0,<2.0.0
+slack-sdk>=3.27.0,<4.0.0
+notion-client>=2.2.0,<3.0.0
 
 # ===== HARDWARE (Optional - для Arduino/Raspberry Pi) =====
-# adafruit-circuitpython-dht==4.5.0
-# adafruit-circuitpython-mcp3xxx==2.2.0
-# RPi.GPIO==0.7.1
-# openrgb-python==0.7.0
+# adafruit-circuitpython-dht>=4.5.0,<5.0.0
+# adafruit-circuitpython-mcp3xxx>=2.2.0,<3.0.0
+# RPi.GPIO>=0.7.1,<1.0.0
+# openrgb-python>=0.7.0,<1.0.0
