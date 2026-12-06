@@ -1,3 +1,7 @@
+# VSVersionInfo for JARVIS Ultimate
+# This file is parsed by PyInstaller's versioninfo module
+# Format: tuple-based structure with proper parentheses nesting
+
 VSVersionInfo(
   ffi=FixedFileInfo(
     filevers=(2, 0, 0, 0),
@@ -14,30 +18,39 @@ VSVersionInfo(
       (
         StringTable(
           u'040904B0',
-          (StringStruct(u'CompanyName', u'JARVIS Team'),
-           StringStruct(u'FileDescription', u'JARVIS Ultimate - AI Assistant'),
-           StringStruct(u'FileVersion', u'2.0.0.0'),
-           StringStruct(u'InternalName', u'JARVIS.exe'),
-           StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JARVIS Team'),
-           StringStruct(u'OriginalFilename', u'JARVIS.exe'),
-           StringStruct(u'ProductName', u'JARVIS Ultimate'),
-           StringStruct(u'ProductVersion', u'2.0.0.0'),
-           StringStruct(u'Comments', u'AI Assistant with Full System Control')),
+          (
+            StringStruct(u'CompanyName', u'JARVIS Team'),
+            StringStruct(u'FileDescription', u'JARVIS Ultimate - AI Assistant'),
+            StringStruct(u'FileVersion', u'2.0.0.0'),
+            StringStruct(u'InternalName', u'JARVIS.exe'),
+            StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JARVIS Team'),
+            StringStruct(u'OriginalFilename', u'JARVIS.exe'),
+            StringStruct(u'ProductName', u'JARVIS Ultimate'),
+            StringStruct(u'ProductVersion', u'2.0.0.0'),
+            StringStruct(u'Comments', u'AI Assistant with Full System Control')
+          )
+        ),
         StringTable(
           u'041904B0',
-          (StringStruct(u'CompanyName', u'JARVIS Team'),
-           StringStruct(u'FileDescription', u'JARVIS Ultimate - ИИ Ассистент'),
-           StringStruct(u'FileVersion', u'2.0.0.0'),
-           StringStruct(u'InternalName', u'JARVIS.exe'),
-           StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JARVIS Team'),
-           StringStruct(u'OriginalFilename', u'JARVIS.exe'),
-           StringStruct(u'ProductName', u'JARVIS Ultimate'),
-           StringStruct(u'ProductVersion', u'2.0.0.0'),
-           StringStruct(u'Comments', u'ИИ Ассистент с полным контролем системы'))
+          (
+            StringStruct(u'CompanyName', u'JARVIS Team'),
+            StringStruct(u'FileDescription', u'JARVIS Ultimate - ИИ Ассистент'),
+            StringStruct(u'FileVersion', u'2.0.0.0'),
+            StringStruct(u'InternalName', u'JARVIS.exe'),
+            StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JARVIS Team'),
+            StringStruct(u'OriginalFilename', u'JARVIS.exe'),
+            StringStruct(u'ProductName', u'JARVIS Ultimate'),
+            StringStruct(u'ProductVersion', u'2.0.0.0'),
+            StringStruct(u'Comments', u'ИИ Ассистент с полным контролем системы')
+          )
+        )
       )
     ),
     VarFileInfo(
-      (VarStruct(u'Translation', (1033, 1200)), VarStruct(u'Translation', (1049, 1200)))
+      (
+        VarStruct(u'Translation', (1033, 1200)),
+        VarStruct(u'Translation', (1049, 1200))
+      )
     )
   )
 )
