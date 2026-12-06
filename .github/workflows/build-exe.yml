@@ -113,6 +113,23 @@ jobs:
           }
         shell: pwsh
 
+      - name: Create JARVIS_internal.zip for release
+        run: |
+          python build.py --only-installer --create-internal-zip
+        shell: pwsh
+
+      - name: Verify internal zip
+        run: |
+          $zip = "installer\output\JARVIS_internal.zip"
+          if (Test-Path $zip) {
+            $size = (Get-Item $zip).Length / 1MB
+            Write-Host "✅ Internal zip: $($zip) ($([math]::Round($size, 1)) MB)"
+          } else {
+            Write-Error "❌ Internal zip not found"
+            exit 1
+          }
+        shell: pwsh
+
       - name: Upload EXE bundle artifact
         uses: actions/upload-artifact@v4
         with:
@@ -138,13 +155,21 @@ jobs:
             ## JARVIS Ultimate ${{ github.ref_name }}
 
             ### 📦 Downloads
-            - **JARVIS.exe** — Portable executable
-            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer
+            - **JARVIS.exe** — Portable executable (in JARVIS-EXE artifact)
+            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer (online, downloads components)
+            - **JARVIS_internal.zip** — Offline components (~300 MB, for air-gapped installs)
 
             ### 🔧 Installation
-            1. Run the installer (requires Administrator)
-            2. Configure `.env` in installation folder with your API keys
-            3. Launch from Start Menu or Desktop shortcut
+            **Online (recommended):**
+            1. Run `JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe` (requires Administrator)
+            2. Installer downloads `_internal` components automatically
+            3. Configure `.env` in installation folder with your API keys
+            4. Launch from Start Menu or Desktop shortcut
+
+            **Offline:**
+            1. Download both installer and `JARVIS_internal.zip`
+            2. Place `JARVIS_internal.zip` next to installer
+            3. Run installer — it will use local zip
 
             ### 🎯 Features
             - Full system control (volume, brightness, processes, power, network)
@@ -152,6 +177,8 @@ jobs:
             - AI chat with OpenAI/Ollama
             - Live dashboard (WebSocket + REST)
             - Smart Home integration
+            - Computer vision (OCR, screen analysis)
+            - Multi-agent system (Web, Code, Data, Design, DevOps)
 
             ### 📋 Requirements
             - Windows 10/11 x64
@@ -161,5 +188,6 @@ jobs:
           prerelease: false
           files: |
             installer/output/*.exe
+            installer/output/JARVIS_internal.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
