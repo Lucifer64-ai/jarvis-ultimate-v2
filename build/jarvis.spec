@@ -48,6 +48,7 @@ a = Analysis(
     pathex=[ROOT_DIR],
     binaries=[],
     datas=datas,
+    distpath=os.path.join(ROOT_DIR, 'dist'),
     hiddenimports=[
         # Core audio / TTS
         'pyttsx3',
@@ -155,4 +156,5 @@ coll = COLLECT(
     upx=True,
     upx_exclude=[],
     name='JARVIS',
+    distpath=os.path.join(ROOT_DIR, 'dist'),
 )
