@@ -254,10 +254,11 @@ a = Analysis(
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
+# Подготовка аргументов для EXE
+exe_kwargs = dict(
+    pyz=pyz,
+    scripts=a.scripts,
+    binaries=[],
     exclude_binaries=True,
     name='JARVIS',
     debug=False,
@@ -272,9 +273,12 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=icon_path,
     version='version_info.txt',
 )
+if icon_path:
+    exe_kwargs['icon'] = icon_path
+
+exe = EXE(**exe_kwargs)
 
 coll = COLLECT(
     exe,

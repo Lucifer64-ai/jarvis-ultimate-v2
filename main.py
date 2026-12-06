@@ -24,6 +24,16 @@ def enable_windows_autostart():
         import winreg
         key = winreg.HKEY_CURRENT_USER
         sub_key = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        
+        # Сначала проверяем, не включён ли уже автозапуск
+        try:
+            with winreg.OpenKey(key, sub_key, 0, winreg.KEY_READ) as reg_key:
+                winreg.QueryValueEx(reg_key, "JARVIS")
+                # Автозапуск уже включён
+                return
+        except FileNotFoundError:
+            pass  # Значения нет, продолжаем
+        
         exe_path = os.path.abspath(sys.argv[0])
         # Если это скрипт, добавляем python и путь к main.py
         if exe_path.endswith(".py"):
@@ -46,15 +56,10 @@ def main():
     print("=" * 50)
     print()
 
-    # Включаем автозапуск при включении ПК (Windows)
-    enable_windows_autostart()
-
     # Инициализация JARVIS
     brain = JarvisBrain()
 
     try:
-        # Инициализация всех модулей и подсистем
-        brain._init_modules()
 
         # Инициализация QR-подключения
         brain.qr_connection = create_qr_connection_manager(brain)
@@ -176,10 +181,15 @@ def main():
             print(f"⚠️ System Monitor не запущен: {e}")
 
         # Holographic HUD (полноэкранный overlay)
+        # ВНИМАНИЕ: Tkinter HUD требует главный поток и блокирует выполнение.
+        # Не запускаем автоматически при включённом Qt GUI.
+        # Для запуска используйте: brain.holographic_hud.start() в отдельном процессе.
         try:
-            if brain.holographic_hud:
+            if brain.holographic_hud and not brain.gui_enabled:
                 brain.holographic_hud.start()
                 print("✅ Holographic HUD запущен")
+            elif brain.holographic_hud:
+                print("⏭️ Holographic HUD пропущен (Qt GUI использует главный поток)")
         except Exception as e:
             print(f"⚠️ Holographic HUD не запущен: {e}")
 
@@ -234,19 +244,9 @@ def main():
             try:
                 from ui.main_window import run_interface
                 # GUI запускается в основном потоке (Qt требует это)
-                # Но мы уже в основном потоке, поэтому запускаем окно
-                # и comando цикл в отдельном потоке
                 print("\n🖥️ Запуск графического интерфейса JARVIS...")
 
-                # Запускаем командный цикл в фоновом потоке
-                def command_loop():
-                    while brain.running:
-                        time.sleep(0.1)
-
-                cmd_thread = threading.Thread(target=command_loop, daemon=True)
-                cmd_thread.start()
-
-                # Запускаем GUI ( bloqueет основной поток, как и должно быть для Qt )
+                # Запускаем GUI (блокирует основной поток, как и должно быть для Qt)
                 run_interface(brain)
 
             except ImportError as e:

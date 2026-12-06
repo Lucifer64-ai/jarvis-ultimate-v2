@@ -18,7 +18,7 @@ websockets==12.0
 
 # ===== UI =====
 PyQt5==5.15.10
-Pillow>=11.0.0
+Pillow>=9.0.0
 pystray==0.19.5
 plyer==2.1.0
 
@@ -58,8 +58,8 @@ scipy==1.12.0
 pygame==2.5.2
 
 # ===== SYSTEM CONTROL (Optional - для расширенного управления ПК) =====
-# pycaw==20230407        # Управление громкостью Windows (требует comtypes)
-# screen-brightness-control==1.0.0  # Управление яркостью мониторов
+pycaw==20230407        # Управление громкостью Windows (требует comtypes)
+screen-brightness-control==1.0.0  # Управление яркостью мониторов
 # psutil уже в SYSTEM MONITORING
 
 # ===== LIVE DASHBOARD =====
