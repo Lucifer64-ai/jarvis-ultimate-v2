@@ -62,7 +62,8 @@ pygame==2.5.2
 
 # ===== SYSTEM CONTROL =====
 pycaw==20230407
-screen-brightness-control==1.0.0
+# screen-brightness-control не имеет стабильного релиза на PyPI, используем git или альтернативу
+# screen-brightness-control==1.0.0
 
 # ===== LIVE DASHBOARD =====
 fastapi==0.109.2
