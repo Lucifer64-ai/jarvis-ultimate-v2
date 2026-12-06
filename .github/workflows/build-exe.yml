@@ -113,13 +113,12 @@ jobs:
           }
         shell: pwsh
 
-      - name: Upload EXE artifact
+      - name: Upload EXE bundle artifact
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-EXE-${{ github.run_number }}
-          path: |
-            dist/JARVIS/JARVIS.exe
-            dist/JARVIS.exe
+          path: dist/JARVIS/
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload installer artifact
@@ -161,8 +160,6 @@ jobs:
           draft: false
           prerelease: false
           files: |
-            dist/JARVIS/JARVIS.exe
-            dist/JARVIS.exe
             installer/output/*.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
