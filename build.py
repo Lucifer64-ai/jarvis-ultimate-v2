@@ -243,6 +243,16 @@ class Builder:
             print(f"[ERROR] Distribution directory not found: {dist_jarvis}")
             return False
         
+        # Copy root-level config files (config.json, .env.example, README.md)
+        for root_file in ["config.json", ".env.example", "README.md"]:
+            src = self.project_root / root_file
+            dst = package_dir / root_file
+            if src.exists():
+                shutil.copy2(src, dst)
+                print(f"   Copied: {root_file}")
+            else:
+                print(f"   ⚠️ Not found: {root_file}")
+        
         # Ensure required directories exist
         for dir_name in ["data", "logs", "plugins", "models", "backups"]:
             (package_dir / dir_name).mkdir(exist_ok=True)
