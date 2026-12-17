@@ -120,7 +120,7 @@ Root: HKCR; Subkey: ".jarvis"; ValueType: string; ValueName: ""; ValueData: "JAR
 var
   DownloadPage: TWizardPage;
   DownloadLabel: TLabel;
-  ProgressBar: TGauge;
+  ProgressBar: TNewProgressBar;
   StatusLabel: TLabel;
   DownloadURL: String;
   DownloadPath: String;
@@ -168,13 +168,12 @@ begin
   DownloadLabel.AutoSize := False;
   DownloadLabel.WordWrap := True;
    
-  ProgressBar := TGauge.Create(DownloadPage);
+  ProgressBar := TNewProgressBar.Create(DownloadPage);
   ProgressBar.Parent := DownloadPage.Surface;
   ProgressBar.SetBounds(0, 40, DownloadPage.Surface.Width, 25);
-  ProgressBar.Kind := gkNormal;
-  ProgressBar.MinValue := 0;
-  ProgressBar.MaxValue := 100;
-  ProgressBar.Progress := 0;
+  ProgressBar.Min := 0;
+  ProgressBar.Max := 100;
+  ProgressBar.Position := 0;
    
   StatusLabel := TLabel.Create(DownloadPage);
   StatusLabel.Parent := DownloadPage.Surface;
@@ -252,14 +251,14 @@ begin
     WizardForm.CancelButton.Enabled := False;
     
     DownloadLabel.Caption := ExpandConstant('{cm:DownloadPageStarting}');
-    ProgressBar.Progress := 0;
+    ProgressBar.Position := 0;
     StatusLabel.Caption := '';
     
     Application.ProcessMessages();
     
     if FileExists(DownloadPath) then begin
       DownloadLabel.Caption := ExpandConstant('{cm:DownloadPageFoundLocal}');
-      ProgressBar.Progress := 50;
+      ProgressBar.Position := 50;
       Application.ProcessMessages();
     end else begin
       DownloadLabel.Caption := ExpandConstant('{cm:DownloadPageDownloading} 0%');
@@ -272,7 +271,7 @@ begin
     end;
     
     DownloadLabel.Caption := ExpandConstant('{cm:DownloadPageExtracting}');
-    ProgressBar.Progress := 70;
+    ProgressBar.Position := 70;
     Application.ProcessMessages();
     
     if not ExtractZip(DownloadPath, ExtractPath) then begin
@@ -285,7 +284,7 @@ begin
     if (DownloadPath <> ExpandConstant('{#InternalLocalPath}')) and FileExists(DownloadPath) then
       DeleteFile(DownloadPath);
     
-    ProgressBar.Progress := 100;
+    ProgressBar.Position := 100;
     DownloadLabel.Caption := ExpandConstant('{cm:DownloadPageComplete}');
     StatusLabel.Caption := '';
     DownloadComplete := True;
