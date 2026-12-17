@@ -270,6 +270,10 @@ a = Analysis(
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 # Подготовка аргументов для EXE
+# NOTE: version='version_info.txt' отключён, т.к. PyInstaller 6.x имеет баг в
+# utils/win32/versioninfo.py: StringFileInfo.__repr__ использует '%'-форматирование
+# с кортежем kids, что вызывает TypeError при >1 StringTable (EN + RU).
+# Версию можно добавить постфактум через rcedit или патч versioninfo.py.
 exe_kwargs = dict(
     pyz=pyz,
     scripts=a.scripts,
@@ -288,7 +292,6 @@ exe_kwargs = dict(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    version='version_info.txt',
 )
 if icon_path:
     exe_kwargs['icon'] = icon_path

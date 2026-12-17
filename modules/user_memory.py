@@ -12,6 +12,8 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 
+from modules.vector_memory import VectorMemory, create_vector_memory
+
 
 class UserMemory:
     """Модуль памяти пользователя и локализации для JARVIS."""
@@ -39,6 +41,18 @@ class UserMemory:
         self.user_data: Dict[str, Any] = {}
         self.conversation_history: List[Dict] = []
         self.max_history = config.get("max_history", 100)
+
+        # Векторная (семантическая) память
+        self.vector_memory: Optional[VectorMemory] = None
+        try:
+            self.vector_memory = create_vector_memory(brain)
+            if self.vector_memory.is_available():
+                self.logger.info("Векторная память подключена к UserMemory")
+            else:
+                self.logger.info("Векторная память недоступна (зависимости не установлены)")
+        except Exception as e:
+            self.logger.warning(f"Не удалось инициализировать векторную память: {e}")
+            self.vector_memory = None
 
         # Шаблоны ответов на разных языках
         self.templates = {
@@ -170,6 +184,26 @@ class UserMemory:
             self.conversation_history = self.conversation_history[-self.max_history:]
 
         self._save_memory()
+
+    # === Векторная (семантическая) память ===
+
+    def add_to_vector_memory(self, text: str, metadata: Optional[Dict] = None) -> Dict:
+        """Добавить текст в векторную память для семантического поиска."""
+        if self.vector_memory is None:
+            return {"status": "error", "message": "Векторная память недоступна"}
+        return self.vector_memory.add_memory(text, metadata)
+
+    def semantic_search(self, query: str, top_k: Optional[int] = None) -> List[Dict]:
+        """Семантический поиск по истории разговоров и предпочтениям."""
+        if self.vector_memory is None:
+            return []
+        return self.vector_memory.search(query, top_k=top_k)
+
+    def get_relevant_memories(self, query: str, top_k: Optional[int] = None) -> str:
+        """Получить релевантные воспоминания как текстовый контекст для запроса."""
+        if self.vector_memory is None:
+            return ""
+        return self.vector_memory.get_context_for_query(query, top_k=top_k)
 
     def get_conversation_history(self, limit: Optional[int] = None) -> List[Dict]:
         """Получить историю разговоров."""

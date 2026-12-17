@@ -89,6 +89,13 @@ google-auth-oauthlib>=1.2.0,<2.0.0
 slack-sdk>=3.27.0,<4.0.0
 notion-client>=2.2.0,<3.0.0
 
+# ===== AGENT FRAMEWORK (OpenJarvis стиль) =====
+chromadb>=0.4.0,<1.0.0
+sentence-transformers>=2.2.0,<4.0.0
+PyPDF2>=3.0.0,<4.0.0
+python-docx>=1.1.0,<2.0.0
+pdfminer.six>=20221105
+
 # ===== HARDWARE (Optional - для Arduino/Raspberry Pi) =====
 # adafruit-circuitpython-dht>=4.5.0,<5.0.0
 # adafruit-circuitpython-mcp3xxx>=2.2.0,<3.0.0

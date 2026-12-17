@@ -12,8 +12,20 @@ import os
 from dotenv import load_dotenv
 
 from core.brain import JarvisBrain
-from core.websocket_server import create_websocket_server
-from core.qr_connection import create_qr_connection_manager
+
+try:
+    from core.websocket_server import create_websocket_server
+    _WEBSOCKET_AVAILABLE = True
+except ImportError:
+    create_websocket_server = None
+    _WEBSOCKET_AVAILABLE = False
+
+try:
+    from core.qr_connection import create_qr_connection_manager
+    _QR_AVAILABLE = True
+except ImportError:
+    create_qr_connection_manager = None
+    _QR_AVAILABLE = False
 
 
 def enable_windows_autostart():
@@ -62,7 +74,13 @@ def main():
     try:
 
         # Инициализация QR-подключения
-        brain.qr_connection = create_qr_connection_manager(brain)
+        if _QR_AVAILABLE:
+            try:
+                brain.qr_connection = create_qr_connection_manager(brain)
+            except Exception as e:
+                print(f"⚠️ QR-подключение не инициализировано: {e}")
+        else:
+            print("⚠️ QR-подключение пропущено (модуль qrcode не установлен)")
 
         # Запуск WebSocket сервера в отдельном потоке
         def start_websocket_server():
@@ -72,10 +90,13 @@ def main():
             ws_server = create_websocket_server(brain)
             loop.run_until_complete(ws_server.start())
 
-        ws_thread = threading.Thread(target=start_websocket_server, daemon=True)
-        ws_thread.start()
-        print("✅ WebSocket сервер запущен (порт 8765)")
-        print("📱 Мобильное приложение может подключиться через QR-код")
+        if _WEBSOCKET_AVAILABLE:
+            ws_thread = threading.Thread(target=start_websocket_server, daemon=True)
+            ws_thread.start()
+            print("✅ WebSocket сервер запущен (порт 8765)")
+            print("📱 Мобильное приложение может подключиться через QR-код")
+        else:
+            print("⚠️ WebSocket сервер пропущен (модуль websockets не установлен)")
 
         # Инициализация новых модулей (ленивые импорты —Some модули требуют Windows-специфичных библиотек)
         print("\n🚀 Инициализация новых модулей...")
@@ -252,20 +273,48 @@ def main():
             except ImportError as e:
                 print(f"⚠️ MainWindow недоступен: {e}")
                 print("   Проверьте установку PyQt5: pip install PyQt5")
-                # Fallback: консольный цикл
+                # Fallback: консольный цикл с чтением команд
                 print("\nJARVIS запущен в консольном режиме. Готов к работе.")
-                print("Нажмите Ctrl+C для завершения.\n")
+                print("Введите команду и нажмите Enter. Нажмите Ctrl+C для завершения.\n")
                 while brain.running:
-                    time.sleep(0.1)
+                    try:
+                        text = input("> ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        break
+                    if not text:
+                        continue
+                    if text.lower() in ("выход", "exit", "quit", "стоп"):
+                        break
+                    try:
+                        result = brain.process_command(text)
+                        msg = result.get("message", "") if isinstance(result, dict) else str(result)
+                        print(f"JARVIS: {msg}")
+                    except Exception as e:
+                        print(f"Ошибка выполнения команды: {e}")
+                brain.stop()
             except Exception as e:
                 print(f"⚠️ Ошибка запуска GUI: {e}")
                 import traceback
                 traceback.print_exc()
         else:
-            print("\nJARVIS запущен. Готов к работе.")
-            print("Нажмите Ctrl+C для завершения.\n")
+            print("\nJARVIS запущен в консольном режиме. Готов к работе.")
+            print("Введите команду и нажмите Enter. Нажмите Ctrl+C для завершения.\n")
             while brain.running:
-                time.sleep(0.1)
+                try:
+                    text = input("> ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    break
+                if not text:
+                    continue
+                if text.lower() in ("выход", "exit", "quit", "стоп"):
+                    break
+                try:
+                    result = brain.process_command(text)
+                    msg = result.get("message", "") if isinstance(result, dict) else str(result)
+                    print(f"JARVIS: {msg}")
+                except Exception as e:
+                    print(f"Ошибка выполнения команды: {e}")
+            brain.stop()
 
     except KeyboardInterrupt:
         print("\n\nПолучен сигнал завершения...")

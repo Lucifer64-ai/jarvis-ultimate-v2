@@ -10,13 +10,52 @@
       "base_url": "http://localhost:11434",
       "default_model": "llama3.2",
       "auto_download": true
+    },
+    "llama_cpp": {
+      "model_path": "",
+      "n_ctx": 4096,
+      "n_threads": null,
+      "n_gpu_layers": 0,
+      "temperature": 0.7,
+      "max_tokens": 512,
+      "auto_download": false
     }
+  },
+  "tts": {
+    "primary_engine": "piper",
+    "fallback_engine": "pyttsx3",
+    "piper": {
+      "enabled": true,
+      "model_path": "",
+      "model_dir": "models/tts",
+      "sample_rate": 16000,
+      "length_scale": 1.0,
+      "noise_scale": 0.667,
+      "noise_w": 0.8,
+      "sentence_silence": 0.0
+    }
+  },
+  "vector_memory": {
+    "enabled": true,
+    "persist_dir": "data/vector_memory",
+    "collection_name": "jarvis_memory",
+    "embedding_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "top_k": 5,
+    "threshold": 0.35
+  },
+  "plugins": {
+    "enabled": true,
+    "auto_load": true
   },
   "voice": {
     "enabled": true,
-    "engine": "speechrecognition",
+    "engine": "vosk",
     "language": "ru-RU",
-    "rate": 175
+    "rate": 175,
+    "vosk": {
+      "model_path": "models/vosk/vosk-model-ru-0.42",
+      "auto_download": false
+    }
   },
   "ui": {
     "theme": "dark",
@@ -75,6 +114,41 @@
     "language": "ru",
     "memory_file": "data/user_memory.json",
     "max_history": 100
+  },
+  "data_connectors": {
+    "enabled": true,
+    "local_documents": {
+      "type": "local",
+      "enabled": true,
+      "folder_path": "data/documents",
+      "supported_extensions": [".txt", ".md", ".pdf", ".docx", ".json", ".csv"],
+      "recursive": true
+    },
+    "google_drive": {
+      "type": "google_drive",
+      "enabled": false,
+      "credentials_path": "config/google_credentials.json",
+      "token_path": "config/google_token.json",
+      "folder_ids": []
+    }
+  },
+  "agent_memory": {
+    "enabled": true,
+    "memory_dir": "data/agent_memory",
+    "max_short_term": 20,
+    "max_episodic": 100
+  },
+  "rag_system": {
+    "enabled": true,
+    "persist_dir": "data/rag_memory",
+    "collection_name": "jarvis_rag",
+    "embedding_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "top_k": 5,
+    "threshold": 0.35
+  },
+  "subtask_decomposer": {
+    "enabled": true,
+    "max_subtasks": 5
   },
   "holographic_hud": {
     "enabled": true,

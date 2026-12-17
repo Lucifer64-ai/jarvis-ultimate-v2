@@ -11,10 +11,17 @@ from typing import Dict, Optional, Any
 class DataAnalystAgent(BaseAgent):
     """Agent for data analysis."""
 
-    def __init__(self):
+    def __init__(self, tool_registry=None, connector_manager=None,
+                 memory_config: Optional[Dict] = None,
+                 rag_config: Optional[Dict] = None):
         super().__init__(
             name="Data Analyst",
-            description="Data analysis, statistics, visualization, database work with AI"
+            description="Data analysis, statistics, visualization, database work with AI",
+            memory_config=memory_config,
+            tool_names=["read_file", "write_file", "list_directory", "run_command"],
+            tool_registry=tool_registry,
+            rag_config=rag_config,
+            connector_manager=connector_manager
         )
         self.capabilities = [
             "CSV/Excel file analysis",

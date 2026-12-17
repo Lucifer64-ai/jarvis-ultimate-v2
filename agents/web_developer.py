@@ -11,10 +11,17 @@ from typing import Dict, Optional, Any
 class WebDeveloperAgent(BaseAgent):
     """Agent for creating websites."""
 
-    def __init__(self):
+    def __init__(self, tool_registry=None, connector_manager=None,
+                 memory_config: Optional[Dict] = None,
+                 rag_config: Optional[Dict] = None):
         super().__init__(
             name="Web Developer",
-            description="Creating websites, landing pages, web applications with AI"
+            description="Creating websites, landing pages, web applications with AI",
+            memory_config=memory_config,
+            tool_names=["read_file", "write_file", "list_directory"],
+            tool_registry=tool_registry,
+            rag_config=rag_config,
+            connector_manager=connector_manager
         )
         self.capabilities = [
             "Creating HTML/CSS sites",

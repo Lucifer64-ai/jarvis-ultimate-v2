@@ -1,5 +1,6 @@
 """
 Синтез речи JARVIS
+Бэкенды: Piper TTS (оффлайн, первичный) + pyttsx3 (fallback).
 """
 
 from typing import Optional
@@ -9,60 +10,110 @@ try:
 except ImportError:
     pyttsx3 = None
 
+from voice.piper_tts import PiperTTS, create_piper_tts
+
 
 class VoiceSpeaker:
-    """Синтез речи."""
+    """Синтез речи с автоматическим выбором бэкенда."""
 
     def __init__(self, brain):
         self.brain = brain
+        self.logger = brain.logger
+
+        tts_config = brain.config.get("tts", {})
+        self.primary_engine = tts_config.get("primary_engine", "piper")
+        self.fallback_engine = tts_config.get("fallback_engine", "pyttsx3")
+
         self.engine = None
+        self.engine_name = None
         self._init_error = None
 
-        if pyttsx3 is None:
-            self._init_error = "pyttsx3 не установлен. Установите: pip install pyttsx3"
-            return
+        self._init_engines(brain)
 
-        try:
-            self.engine = pyttsx3.init()
+    def _init_engines(self, brain):
+        # Primary: Piper TTS
+        if self.primary_engine == "piper":
+            try:
+                self.engine = create_piper_tts(brain)
+                self.engine_name = "piper"
+                if self.engine.is_available():
+                    self.logger.info("Piper TTS инициализирован (основной)")
+                    return
+                else:
+                    self.logger.warning("Piper TTS не готов, пробуем fallback")
+            except Exception as e:
+                self.logger.warning(f"Piper TTS не удался: {e}")
 
-            # Настройка голоса
-            voice_config = brain.config.get("voice", {})
-            self.engine.setProperty('rate', voice_config.get("rate", 180))
-            self.engine.setProperty('volume', voice_config.get("volume", 1.0))
+        # Fallback: pyttsx3
+        if self.fallback_engine == "pyttsx3" and pyttsx3 is not None:
+            try:
+                engine = pyttsx3.init()
+                voice_config = brain.config.get("voice", {})
+                engine.setProperty('rate', voice_config.get("rate", 180))
+                engine.setProperty('volume', voice_config.get("volume", 1.0))
+                voices = engine.getProperty('voices')
+                for voice in voices:
+                    if 'russian' in voice.name.lower() or 'ru' in voice.id.lower():
+                        engine.setProperty('voice', voice.id)
+                        break
+                self.engine = _Pyttsx3Wrapper(engine)
+                self.engine_name = "pyttsx3"
+                self.logger.info("pyttsx3 инициализирован (fallback)")
+                return
+            except Exception as e:
+                self.logger.warning(f"pyttsx3 не удался: {e}")
 
-            # Выбор русского голоса
-            voices = self.engine.getProperty('voices')
-            for voice in voices:
-                if 'russian' in voice.name.lower() or 'ru' in voice.id.lower():
-                    self.engine.setProperty('voice', voice.id)
-                    break
-        except Exception as e:
-            self._init_error = f"Ошибка инициализации pyttsx3: {e}"
-            self.engine = None
+        self._init_error = "Ни один бэкенд синтеза речи не доступен"
+        self.logger.error(self._init_error)
 
     def speak(self, text: str):
-        """Произнести текст."""
-        if self._init_error:
-            self.brain.logger.error(f"Синтез речи недоступен: {self._init_error}")
+        if self._init_error or self.engine is None:
+            self.brain.logger.error(f"Синтез речи недоступен: {self._init_error or 'без бэкенда'}")
             return
-        
         try:
-            self.brain.logger.info(f"Говорю: {text}")
-            self.engine.say(text)
-            self.engine.runAndWait()
+            self.brain.logger.info(f"Говорю ({self.engine_name}): {text}")
+            self.engine.speak(text)
         except Exception as e:
-            self.brain.logger.error(f"Ошибка синтеза речи: {e}")
+            self.brain.logger.error(f"Ошибка синтеза ({self.engine_name}): {e}")
+            self._try_fallback(text)
 
-    def set_rate(self, rate: int):
-        """Установить скорость речи."""
-        if self.engine:
-            self.engine.setProperty('rate', rate)
-
-    def set_volume(self, volume: float):
-        """Установить громкость."""
-        if self.engine:
-            self.engine.setProperty('volume', volume)
+    def _try_fallback(self, text: str):
+        if self.engine_name == "piper" and self.fallback_engine == "pyttsx3" and pyttsx3 is not None:
+            try:
+                engine = pyttsx3.init()
+                wrapper = _Pyttsx3Wrapper(engine)
+                wrapper.speak(text)
+                self.engine = wrapper
+                self.engine_name = "pyttsx3"
+                self.logger.info("Переключились на pyttsx3")
+            except Exception as e:
+                self.brain.logger.error(f"Fallback pyttsx3 не сработал: {e}")
+        elif self.engine_name == "pyttsx3" and self.primary_engine == "piper":
+            try:
+                engine = create_piper_tts(self.brain)
+                if engine.is_available():
+                    engine.speak(text)
+                    self.engine = engine
+                    self.engine_name = "piper"
+                    self.logger.info("Переключились на Piper TTS")
+            except Exception as e:
+                self.brain.logger.error(f"Fallback Piper не сработал: {e}")
 
     def is_available(self) -> bool:
-        """Проверить доступность синтеза речи."""
         return self.engine is not None and self._init_error is None
+
+    def get_engine_name(self) -> Optional[str]:
+        return self.engine_name
+
+
+class _Pyttsx3Wrapper:
+    def __init__(self, engine):
+        self.engine = engine
+
+    def speak(self, text: str):
+        self.engine.say(text)
+        self.engine.runAndWait()
+
+
+def create_voice_speaker(brain):
+    return VoiceSpeaker(brain)

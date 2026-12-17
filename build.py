@@ -117,7 +117,48 @@ class Builder:
         except Exception as e:
             print(f"   ⚠️ Could not create icon: {e}")
 
-    def build_executable(self, clean: bool = True, debug: bool = False):
+    def _patch_pyinstaller_versioninfo(self):
+        """Пatches PyInstaller's versioninfo.py to fix __repr__ TypeError.
+        
+        PyInstaller 6.x has a bug in utils/win32/versioninfo.py where StringFileInfo.__repr__
+        uses '%'-formatting with a tuple kids, causing TypeError when >1 StringTable exists
+        (e.g. EN + RU). This patch replaces '%' with .format() so the build can include
+        Windows version metadata.
+        """
+        try:
+            import PyInstaller.utils.win32.versioninfo as vi
+            vi_path = Path(vi.__file__).parent / "versioninfo.py"
+            if not vi_path.exists():
+                return False
+            
+            content = vi_path.read_text(encoding='utf-8')
+            
+            # Fix StringFileInfo.__repr__: '...(%r)' % self.kids → '...({})'.format(self.kids)
+            content = content.replace(
+                "return 'versioninfo.StringFileInfo(%r)' % self.kids",
+                "return 'versioninfo.StringFileInfo({})'.format(self.kids)"
+            )
+            
+            # Fix VarFileInfo.__repr__ similarly if present
+            content = content.replace(
+                "return 'versioninfo.VarFileInfo(%r)' % self.kids",
+                "return 'versioninfo.VarFileInfo({})'.format(self.kids)"
+            )
+            
+            # Fix VSVersionInfo.__repr__ similarly if present
+            content = content.replace(
+                'return "versioninfo.VSVersionInfo(ffi=%r, kids=%r)" % (self.ffi, self.kids)',
+                'return "versioninfo.VSVersionInfo(ffi={}, kids={})".format(self.ffi, self.kids)'
+            )
+            
+            vi_path.write_text(content, encoding='utf-8')
+            print(f"[OK] Patched PyInstaller versioninfo.py: {vi_path}")
+            return True
+        except Exception as e:
+            print(f"[WARNING] Could not patch PyInstaller versioninfo.py: {e}")
+            return False
+
+    def build_executable(self, clean: bool = True, debug: bool = False, fix_version_info: bool = False):
         """Build executable using PyInstaller"""
         if clean:
             self.clean()
@@ -125,6 +166,10 @@ class Builder:
         self.create_assets()
         
         print("[INFO] Building executable with PyInstaller...")
+        
+        # Optional: patch PyInstaller versioninfo.py to support Windows version metadata
+        if fix_version_info:
+            self._patch_pyinstaller_versioninfo()
         
         # Check if spec file exists
         if not self.spec_file.exists():
@@ -136,6 +181,13 @@ class Builder:
         if debug:
             spec_content = spec_content.replace('console=False', 'console=True')
             spec_content = spec_content.replace('debug=False', 'debug=True')
+        
+        # Re-add version metadata if fix_version_info was applied
+        if fix_version_info:
+            spec_content = spec_content.replace(
+                "    entitlements_file=None,\n)",
+                "    entitlements_file=None,\n    version='version_info.txt',\n)"
+            )
         
         # Write modified spec to build directory
         self.build_dir.mkdir(exist_ok=True)
@@ -295,7 +347,7 @@ class Builder:
             print("[ERROR] Installer not found in output directory!")
             return False
 
-    def build_all(self, clean: bool = True, debug: bool = False, skip_installer: bool = False, create_internal_zip: bool = False):
+    def build_all(self, clean: bool = True, debug: bool = False, skip_installer: bool = False, create_internal_zip: bool = False, fix_version_info: bool = False):
         """Run complete build process"""
         print("=" * 50)
         print("  JARVIS Ultimate Build System")
@@ -303,7 +355,7 @@ class Builder:
         print()
         
         # Step 1: Build executable
-        if not self.build_executable(clean=clean, debug=debug):
+        if not self.build_executable(clean=clean, debug=debug, fix_version_info=fix_version_info):
             return False
         
         # Step 2: Prepare installer files
@@ -341,6 +393,7 @@ def main():
     parser.add_argument("--only-exe", action="store_true", help="Only build executable")
     parser.add_argument("--only-installer", action="store_true", help="Only build installer (requires existing exe)")
     parser.add_argument("--create-internal-zip", action="store_true", help="Create JARVIS_internal.zip for GitHub Releases")
+    parser.add_argument("--fix-version-info", action="store_true", help="Patch PyInstaller versioninfo.py to support Windows version metadata (fixes TypeError with multiple StringTables)")
     
     args = parser.parse_args()
     
@@ -351,9 +404,9 @@ def main():
         builder.prepare_installer_files(create_internal_zip=args.create_internal_zip)
         builder.build_installer()
     elif args.only_exe:
-        builder.build_executable(clean=args.clean, debug=args.debug)
+        builder.build_executable(clean=args.clean, debug=args.debug, fix_version_info=args.fix_version_info)
     else:
-        builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer, create_internal_zip=args.create_internal_zip)
+        builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer, create_internal_zip=args.create_internal_zip, fix_version_info=args.fix_version_info)
 
 
 if __name__ == "__main__":

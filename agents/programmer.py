@@ -11,10 +11,17 @@ from typing import Dict, Optional, Any
 class ProgrammerAgent(BaseAgent):
     """Agent for writing code."""
 
-    def __init__(self):
+    def __init__(self, tool_registry=None, connector_manager=None,
+                 memory_config: Optional[Dict] = None,
+                 rag_config: Optional[Dict] = None):
         super().__init__(
             name="Programmer",
-            description="Writing code in Python, JavaScript, C++, Java and other languages with AI"
+            description="Writing code in Python, JavaScript, C++, Java and other languages with AI",
+            memory_config=memory_config,
+            tool_names=["read_file", "write_file", "list_directory", "run_command"],
+            tool_registry=tool_registry,
+            rag_config=rag_config,
+            connector_manager=connector_manager
         )
         self.capabilities = [
             "Writing Python code",

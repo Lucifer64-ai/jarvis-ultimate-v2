@@ -22,10 +22,15 @@ class VoiceRecognizer:
         # Настройки
         self.config = brain.config
         voice_config = self.config.get("voice", {})
-        self.engine = voice_config.get("engine", "speechrecognition")  # whisper, vosk, speechrecognition
+        self.engine = voice_config.get("engine", "vosk")  # vosk (offline, primary), whisper, speechrecognition
         self.language = voice_config.get("language", "ru-RU")
         self.sample_rate = voice_config.get("sample_rate", 16000)
         self.channels = voice_config.get("channels", 1)
+
+        # Путь к модели Vosk
+        vosk_config = self.config.get("voice", {}).get("vosk", {})
+        self.vosk_model_path = vosk_config.get("model_path", "models/vosk-model-ru")
+        self.vosk_auto_download = vosk_config.get("auto_download", False)
 
         # Состояние
         self.is_listening = False
@@ -49,17 +54,21 @@ class VoiceRecognizer:
     def _init_engine(self):
         """Инициализация движка распознавания."""
         try:
-            if self.engine == "whisper":
-                self._init_whisper()
-            elif self.engine == "vosk":
+            if self.engine == "vosk":
                 self._init_vosk()
+            elif self.engine == "whisper":
+                self._init_whisper()
             elif self.engine == "speechrecognition":
                 self._init_speechrecognition()
             else:
-                self.logger.warning(f"Неизвестный движок: {self.engine}, использую whisper")
-                self._init_whisper()
+                self.logger.warning(f"Неизвестный движок: {self.engine}, использую vosk (offline)")
+                self.engine = "vosk"
+                self._init_vosk()
         except Exception as e:
             self.logger.error(f"Ошибка инициализации движка: {e}")
+            if self.engine != "speechrecognition":
+                self.engine = "speechrecognition"
+                self._init_speechrecognition()
 
     def _init_whisper(self):
         """Инициализация Whisper."""
@@ -78,18 +87,22 @@ class VoiceRecognizer:
         """Инициализация Vosk (offline)."""
         try:
             from vosk import Model
-            model_path = self.config.get("voice.vosk_model_path", "models/vosk-model-ru")
+            model_path = self.vosk_model_path
             if Path(model_path).exists():
                 self.vosk_model = Model(model_path)
                 self.logger.info(f"Vosk модель загружена из {model_path}")
             else:
-                self.logger.warning(f"Vosk модель не найдена: {model_path}")
+                self.logger.warning(
+                    "Vosk модель не найдена: " + model_path +
+                    ". Скачайте с https://alphacephei.com/vosk/models"
+                )
                 self._init_speechrecognition()
         except ImportError:
             self.logger.warning("Vosk не установлен, использую SpeechRecognition")
             self._init_speechrecognition()
         except Exception as e:
             self.logger.error(f"Ошибка загрузки Vosk: {e}")
+            self._init_speechrecognition()
 
     def _init_speechrecognition(self):
         """Инициализация SpeechRecognition."""
@@ -263,11 +276,12 @@ class VoiceRecognizer:
             "is_listening": self.is_listening,
             "whisper_loaded": self.whisper_model is not None,
             "vosk_loaded": self.vosk_model is not None,
+            "vosk_model_path": self.vosk_model_path,
         }
 
     def set_engine(self, engine: str) -> Dict:
         """Сменить движок распознавания."""
-        if engine not in ["whisper", "vosk", "speechrecognition"]:
+        if engine not in ["vosk", "whisper", "speechrecognition"]:
             return {"status": "error", "message": f"Неизвестный движок: {engine}"}
 
         self.engine = engine
