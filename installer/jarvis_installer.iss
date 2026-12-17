@@ -136,6 +136,10 @@ var
 function URLDownloadToFile(pCaller: LongWord; szURL: String; szFileName: String; dwReserved: LongWord; lpfnCB: LongWord): LongWord;
   external 'URLDownloadToFileA@urlmon.dll stdcall';
 
+{ External declarations for GetTickCount }
+function GetTickCount: LongWord;
+  external 'GetTickCount@kernel32.dll stdcall';
+
 function InitializeSetup(): Boolean;
 begin
   { Проверяем наличие локального архива _internal }
