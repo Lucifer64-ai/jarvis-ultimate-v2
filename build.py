@@ -297,6 +297,15 @@ class Builder:
             print(f"[ERROR] Inno Setup script not found: {iss_file}")
             return False
         
+        # Verify required package files exist before running ISCC
+        package_dir = self.installer_dir / "package"
+        required_files = ["JARVIS.exe", "config.json", ".env.example", "README.md"]
+        missing = [f for f in required_files if not (package_dir / f).exists()]
+        if missing:
+            print(f"[ERROR] Missing required files in {package_dir}: {missing}")
+            print("   Run prepare_installer_files() first or build the executable.")
+            return False
+        
         # Find ISCC (Inno Setup Compiler)
         iscc_paths = [
             "iscc",  # In PATH
@@ -402,7 +411,8 @@ def main():
     
     if args.only_installer:
         builder.prepare_installer_files(create_internal_zip=args.create_internal_zip)
-        builder.build_installer()
+        # Do NOT run build_installer() here - CI workflow runs ISCC directly
+        print("[INFO] Installer package prepared. Run ISCC separately to build installer.")
     elif args.only_exe:
         builder.build_executable(clean=args.clean, debug=args.debug, fix_version_info=args.fix_version_info)
     else:
