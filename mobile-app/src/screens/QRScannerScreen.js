@@ -71,10 +71,8 @@ export default function QRScannerScreen({ navigation }) {
 
           <View style={styles.infoBox}>
             <Text style={styles.infoText}>
-              📱 Откройте JARVIS на компьютере{'
-'}
-              🖥️ Перейдите в раздел "Подключение"{'
-'}
+              📱 Откройте JARVIS на компьютере{'\n'}
+              🖥️ Перейдите в раздел "Подключение"{'\n'}
               🔳 Покажите QR-код камере
             </Text>
           </View>

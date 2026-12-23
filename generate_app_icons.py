@@ -39,8 +39,11 @@ def _make_png(size: int, background: bool = False) -> bytes:
         if not out_alpha:
             return (0, 0, 0, 0)
         channels = tuple(
-            (color[index] * alpha + base[index] * base[3] * (255 - alpha) // 255)
-            // out_alpha
+            min(
+                255,
+                (color[index] * alpha + base[index] * base[3] * (255 - alpha) // 255)
+                // out_alpha,
+            )
             for index in range(3)
         )
         return (*channels, out_alpha)
