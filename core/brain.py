@@ -58,6 +58,7 @@ class JarvisBrain:
 
         self.modules = {}
         self.running = False
+        self.pending_destructive_action = None
         self.gui_enabled = self.config.get("ui.hud_enabled", True)
         self.logger.info("JARVIS Brain инициализирован")
         self._init_modules()
@@ -72,6 +73,25 @@ class JarvisBrain:
         ))
         logger.addHandler(handler)
         return logger
+
+    def _write_audit_log(self, action: str, command: str, result: Dict) -> None:
+        """Записывает подтвержденные и отмененные опасные действия."""
+        try:
+            import json
+            from datetime import datetime
+
+            data_dir = Path("data")
+            data_dir.mkdir(parents=True, exist_ok=True)
+            entry = {
+                "timestamp": datetime.now().isoformat(),
+                "action": action,
+                "command": command,
+                "status": result.get("status", "ok") if isinstance(result, dict) else "ok",
+            }
+            with open(data_dir / "actions.log", "a", encoding="utf-8") as audit_file:
+                audit_file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception as e:
+            self.logger.error(f"Не удалось записать аудит действия: {e}")
 
     def _init_modules(self):
         """Инициализация всех модулей системы."""
@@ -507,23 +527,36 @@ class JarvisBrain:
             result = self.agent_manager.execute_task(text)
 
             if result.get('status') == 'success':
+                files = result.get('files', {})
+                if files:
+                    self.logger.info(f"Создано файлов: {len(files)}")
+                    save_result = self.file_saver.save_files(
+                        files,
+                        project_name=text,
+                        agent_name=result.get('agent')
+                    )
+                    if save_result.get("status") != "success":
+                        return {
+                            "status": "error",
+                            "message": save_result.get(
+                                "message", "Не удалось сохранить созданные файлы"
+                            ),
+                            "agent": result.get('agent', 'Unknown')
+                        }
+
                 if self.toast_notifications:
-                    agent_name = result.get('agent', 'агент')
                     self.toast_notifications.show_toast(
                         "JARVIS Agent",
                         f"Задача выполнена: {result.get('message', 'успешно')}",
                         duration=5000
                     )
 
-                files = result.get('files', {})
-                if files:
-                    self.logger.info(f"Создано файлов: {len(files)}")
-
                 return {
                     "status": "success",
                     "message": result.get('message', 'Задача выполнена'),
                     "agent": result.get('agent', 'Unknown'),
-                    "files_created": len(files)
+                    "files_created": len(files),
+                    "project_dir": save_result.get("project_dir") if files else None
                 }
             else:
                 return {
@@ -541,6 +574,22 @@ class JarvisBrain:
     def process_command(self, text: str) -> Dict:
         """Обработка голосовой или текстовой команды."""
         self.logger.info(f"Получена команда: {text}")
+        text_lower = text.lower().strip()
+
+        if text_lower in ("подтвердить", "подтверждаю", "да"):
+            if self.pending_destructive_action:
+                action = self.pending_destructive_action
+                self.pending_destructive_action = None
+                result = self._handle_system_control_commands(action)
+                self._write_audit_log("confirmed", action, result)
+                return result or {"status": "error", "message": "Ожидаемое действие недоступно"}
+            return {"status": "error", "message": "Нет команды, ожидающей подтверждения"}
+
+        if text_lower in ("отмена", "отменить", "нет"):
+            if self.pending_destructive_action:
+                self.pending_destructive_action = None
+                self._write_audit_log("cancelled", text_lower, {"status": "ok"})
+                return {"status": "ok", "message": "Опасное действие отменено"}
 
         if self.hud:
             self.hud.set_status("PROCESSING")
@@ -553,7 +602,6 @@ class JarvisBrain:
                 return result
 
         # Обработка команд управления агентами
-        text_lower = text.lower()
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
 
@@ -707,6 +755,21 @@ class JarvisBrain:
 
         # === System Control (полное управление компьютером) ===
         # Делегируем в system_control модуль через execute_action для единообразия
+        destructive_phrases = (
+            "выключи компьютер", "выключи пк", "заверши работу",
+            "перезагрузи компьютер", "перезагрузи пк", "рестарт",
+            "спящий режим", "гибернация", "выход из системы",
+            "убеди процесс", "закрой процесс", "уничтожь процесс",
+            "удали файл",
+        )
+        if any(phrase in text_lower for phrase in destructive_phrases):
+            self.pending_destructive_action = text_lower
+            self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
+            return {
+                "status": "confirmation_required",
+                "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
+            }
+
         sysctrl_result = self._handle_system_control_commands(text_lower)
         if sysctrl_result is not None:
             return sysctrl_result

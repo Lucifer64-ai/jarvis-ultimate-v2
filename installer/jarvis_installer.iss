@@ -211,7 +211,7 @@ begin
       Result := False;
     end;
   except
-    DownloadError := ExpandConstant('{cm:DownloadPageException}');
+
     Result := False;
   end;
    

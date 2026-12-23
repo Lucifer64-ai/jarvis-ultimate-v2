@@ -28,7 +28,7 @@ export default function App() {
         <Stack.Screen 
           name="QRScanner" 
           component={QRScannerScreen}
-          options={{ title: '📷 Сканировать QR' }}
+          options={{ title: '🔌 Подключение' }}
         />
         <Stack.Screen 
           name="Status" 

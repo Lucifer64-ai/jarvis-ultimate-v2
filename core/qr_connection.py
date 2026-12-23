@@ -20,7 +20,8 @@ class QRConnectionManager:
 
         # Настройки
         self.server_ip = self._get_local_ip()
-        self.server_port = 8765
+        self.server_port = brain.config.websocket_port
+        self.tls_enabled = brain.config.websocket_tls_enabled
         self.auth_tokens = {}  # token -> {created_at, expires_at, device_name}
         self.qr_codes_dir = Path("assets/qr_codes")
         self.qr_codes_dir.mkdir(parents=True, exist_ok=True)
@@ -62,7 +63,8 @@ class QRConnectionManager:
                 "server_port": self.server_port,
                 "auth_token": token,
                 "expires_at": expires_at,
-                "device_name": device_name
+                "device_name": device_name,
+                "tls": self.tls_enabled
             }
 
             # Генерируем QR-код
@@ -87,7 +89,7 @@ class QRConnectionManager:
                 "qr_path": str(qr_path),
                 "auth_token": token,
                 "expires_at": expires_at,
-                "server_url": f"ws://{self.server_ip}:{self.server_port}",
+                "server_url": f"{'wss' if self.tls_enabled else 'ws'}://{self.server_ip}:{self.server_port}",
                 "message": f"QR-код создан. Действителен 5 минут."
             }
 

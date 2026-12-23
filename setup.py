@@ -28,6 +28,17 @@ if requirements_path.exists():
             if not line.startswith("#"):
                 install_requires.append(line)
 
+data_files = [
+    ("", ["config.json", ".env.example", "requirements.txt", "README.md"]),
+]
+asset_files = [
+    f"assets/{name}"
+    for name in ("jarvis.svg", "jarvis.ico")
+    if (Path(__file__).parent / "assets" / name).is_file()
+]
+if asset_files:
+    data_files.append(("assets", asset_files))
+
 # Убираем build-зависимости из install_requires (они не нужны для runtime)
 build_packages = {"pyinstaller", "setuptools", "wheel"}
 install_requires = [r for r in install_requires if not any(
@@ -66,6 +77,7 @@ setup(
     ],
     python_requires=">=3.10",
     install_requires=install_requires,
+    py_modules=["main"],
     
     # Все пакеты проекта
     packages=find_packages(
@@ -135,10 +147,7 @@ setup(
     },
     
     # Данные для установки (вне пакетов)
-    data_files=[
-        ("", ["config.json", ".env.example", "requirements.txt", "README.md"]),
-        ("assets", ["assets/jarvis.ico"]),
-    ],
+    data_files=data_files,
     
     # ZIP-safe (False, так как есть данные и ресурсы)
     zip_safe=False,

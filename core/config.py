@@ -4,6 +4,8 @@
 
 import os
 import json
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 from dotenv import load_dotenv
@@ -24,7 +26,57 @@ class Config:
         return {}
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self.config.get(key, default)
+        value = self.config
+        for part in key.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return default
+            value = value[part]
+        return value
+
+    def set(self, key: str, value: Any) -> None:
+        target = self.config
+        parts = key.split(".")
+        for part in parts[:-1]:
+            if not isinstance(target.get(part), dict):
+                target[part] = {}
+            target = target[part]
+        target[parts[-1]] = value
+
+    def save(self) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.config_file, "w", encoding="utf-8") as f:
+            json.dump(self.config, f, ensure_ascii=False, indent=2)
+
+    def validate(self) -> dict:
+        required = {
+            "OPENAI_API_KEY": "OpenAI",
+        }
+        missing = [
+            label for key, label in required.items()
+            if not self.get_env(key)
+        ]
+        return {
+            "status": "ok" if not missing else "warning",
+            "missing": missing,
+            "message": "Все обязательные настройки доступны" if not missing
+            else f"Не настроены интеграции: {', '.join(missing)}",
+        }
+
+    def backup(self, destination: Optional[str] = None) -> dict:
+        backup_dir = Path(destination or "backups")
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup_path = backup_dir / f"jarvis-config-{timestamp}.json"
+        shutil.copy2(self.config_file, backup_path)
+        return {"status": "ok", "path": str(backup_path)}
+
+    def restore(self, backup_path: str) -> dict:
+        source = Path(backup_path)
+        if not source.is_file():
+            return {"status": "error", "message": "Файл резервной копии не найден"}
+        shutil.copy2(source, self.config_file)
+        self.config = self._load_config()
+        return {"status": "ok", "message": "Конфигурация восстановлена"}
 
     def get_env(self, key: str, default: Optional[str] = None) -> Optional[str]:
         return os.getenv(key, default)
@@ -89,6 +141,18 @@ class Config:
     @property
     def websocket_port(self) -> int:
         return self.get_env_int("WEBSOCKET_PORT", 8765)
+
+    @property
+    def websocket_tls_enabled(self) -> bool:
+        return self.get_env_bool("WEBSOCKET_TLS_ENABLED", False)
+
+    @property
+    def websocket_tls_cert(self) -> Optional[str]:
+        return self.get_env("WEBSOCKET_TLS_CERT")
+
+    @property
+    def websocket_tls_key(self) -> Optional[str]:
+        return self.get_env("WEBSOCKET_TLS_KEY")
 
     @property
     def log_level(self) -> str:

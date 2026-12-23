@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Switch } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import WebSocketService from '../services/websocket';
 
 export default function SettingsScreen() {
   const [serverIp, setServerIp] = useState('192.168.1.100');
@@ -14,8 +15,8 @@ export default function SettingsScreen() {
 
   const loadSettings = async () => {
     try {
-      const ip = await AsyncStorage.getItem('serverIp');
-      const port = await AsyncStorage.getItem('serverPort');
+      const ip = await AsyncStorage.getItem('server_ip');
+      const port = await AsyncStorage.getItem('server_port');
       const auto = await AsyncStorage.getItem('autoConnect');
       const mode = await AsyncStorage.getItem('llmMode');
 
@@ -30,8 +31,8 @@ export default function SettingsScreen() {
 
   const saveSettings = async () => {
     try {
-      await AsyncStorage.setItem('serverIp', serverIp);
-      await AsyncStorage.setItem('serverPort', serverPort);
+      await AsyncStorage.setItem('server_ip', serverIp);
+      await AsyncStorage.setItem('server_port', serverPort);
       await AsyncStorage.setItem('autoConnect', autoConnect.toString());
       await AsyncStorage.setItem('llmMode', llmMode);
       Alert.alert('Успешно', 'Настройки сохранены');
@@ -40,9 +41,24 @@ export default function SettingsScreen() {
     }
   };
 
-  const testConnection = () => {
-    Alert.alert('Тест подключения', `Подключение к ${serverIp}:${serverPort}...`);
-    // Здесь будет реальная проверка подключения
+  const testConnection = async () => {
+    const tls = await AsyncStorage.getItem('server_tls');
+    const url = `${tls === 'true' ? 'wss' : 'ws'}://${serverIp}:${serverPort}`;
+    const ws = new WebSocketService(url);
+    let completed = false;
+    ws.onConnect = () => {
+      completed = true;
+      Alert.alert('Успешно', `JARVIS доступен по адресу ${serverIp}:${serverPort}`);
+      ws.disconnect();
+    };
+    ws.onError = () => {
+      if (!completed) Alert.alert('Ошибка', 'Не удалось подключиться к JARVIS');
+    };
+    try {
+      await ws.connect();
+    } catch (e) {
+      if (!completed) Alert.alert('Ошибка', 'Не удалось подключиться к JARVIS');
+    }
   };
 
   return (

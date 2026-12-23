@@ -51,6 +51,7 @@ export default class WebSocketService {
 
   disconnect() {
     if (this.ws) {
+      this.ws.onclose = null;
       this.ws.close();
       this.ws = null;
     }
