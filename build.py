@@ -44,13 +44,13 @@ class Builder:
             print(f"   Removed: {installer_output}")
 
     def create_assets(self):
-        """Create assets directory with icon"""
-        self.assets_dir.mkdir(exist_ok=True)
-        
-        icon_path = self.assets_dir / "jarvis.ico"
-        if not icon_path.exists():
-            print("[INFO] Creating default icon...")
-            self._create_default_icon(icon_path)
+        """Create desktop and Android launcher icons."""
+        print("[INFO] Generating application icons...")
+        subprocess.run(
+            [sys.executable, str(self.project_root / "generate_app_icons.py")],
+            cwd=self.project_root,
+            check=True,
+        )
 
     def _create_default_icon(self, icon_path: Path):
         """Create a simple JARVIS icon using PIL"""

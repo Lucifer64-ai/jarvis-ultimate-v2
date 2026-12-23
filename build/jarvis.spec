@@ -13,9 +13,9 @@ datas = []
 
 def _add_data(src, dst):
     """Добавить data-файл/папку только если он существует."""
-    src_path = os.path.normpath(os.path.join(ROOT_DIR, src))
+    src_path = os.path.normpath(os.path.join(SPEC_DIR, src))
     if os.path.exists(src_path):
-        datas.append((src, dst))
+        datas.append((src_path, dst))
 
 _add_data('../config.json', '.')
 _add_data('../.env.example', '.')
