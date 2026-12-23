@@ -24,7 +24,12 @@ class Config:
         return {}
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self.config.get(key, default)
+        value = self.config
+        for part in key.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return default
+            value = value[part]
+        return value
 
     def get_env(self, key: str, default: Optional[str] = None) -> Optional[str]:
         return os.getenv(key, default)

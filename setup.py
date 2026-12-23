@@ -34,6 +34,13 @@ install_requires = [r for r in install_requires if not any(
     bp in r.lower() for bp in build_packages
 )]
 
+data_files = [
+    ("", ["config.json", ".env.example", "requirements.txt", "README.md"]),
+]
+icon_path = Path(__file__).parent / "assets" / "jarvis.ico"
+if icon_path.exists():
+    data_files.append(("assets", ["assets/jarvis.ico"]))
+
 setup(
     name="jarvis-ultimate",
     version="2.0.0",
@@ -66,6 +73,7 @@ setup(
     ],
     python_requires=">=3.10",
     install_requires=install_requires,
+    py_modules=["main"],
     
     # Все пакеты проекта
     packages=find_packages(
@@ -135,10 +143,7 @@ setup(
     },
     
     # Данные для установки (вне пакетов)
-    data_files=[
-        ("", ["config.json", ".env.example", "requirements.txt", "README.md"]),
-        ("assets", ["assets/jarvis.ico"]),
-    ],
+    data_files=data_files,
     
     # ZIP-safe (False, так как есть данные и ресурсы)
     zip_safe=False,
