@@ -34,6 +34,7 @@ export default function QRScannerScreen({ navigation }) {
       await AsyncStorage.setItem('server_ip', qrData.server_ip);
       await AsyncStorage.setItem('server_port', qrData.server_port.toString());
       await AsyncStorage.setItem('auth_token', qrData.auth_token);
+      await AsyncStorage.setItem('server_tls', qrData.tls === true ? 'true' : 'false');
 
       Alert.alert(
         'Успешно!',

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, Alert } from 'react-native';
 import Voice from 'react-native-voice';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,6 +10,7 @@ export default function HomeScreen({ navigation }) {
   const [response, setResponse] = useState('');
   const [isConnected, setIsConnected] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
+  const socketRef = useRef(null);
 
   useEffect(() => {
     // Загружаем настройки подключения
@@ -35,13 +36,15 @@ export default function HomeScreen({ navigation }) {
       const ip = await AsyncStorage.getItem('server_ip');
       const port = await AsyncStorage.getItem('server_port');
       const token = await AsyncStorage.getItem('auth_token');
+      const tls = await AsyncStorage.getItem('server_tls');
 
       if (ip && port) {
-        const url = `ws://${ip}:${port}`;
+        const url = `${tls === 'true' ? 'wss' : 'ws'}://${ip}:${port}`;
         setServerUrl(url);
 
         // Подключаемся к WebSocket
         const ws = new WebSocketService(url);
+        socketRef.current = ws;
         ws.onConnect = () => {
           setIsConnected(true);
           // Отправляем токен авторизации
@@ -70,8 +73,11 @@ export default function HomeScreen({ navigation }) {
       return;
     }
 
-    const ws = new WebSocketService(serverUrl);
-    await ws.connect();
+    const ws = socketRef.current;
+    if (!ws || !ws.isConnected()) {
+      Alert.alert('Ошибка', 'Нет активного соединения с JARVIS.');
+      return;
+    }
     ws.send({ type: 'command', text });
   };
 

@@ -5,9 +5,11 @@ JARVIS WebSocket Server - Сервер для мобильного прилож�
 
 import asyncio
 import json
+import ssl
 import websockets
 from typing import Dict, Set
 from datetime import datetime
+from collections import deque
 
 
 class JarvisWebSocketServer:
@@ -26,16 +28,27 @@ class JarvisWebSocketServer:
         # Сервер
         self.server = None
         self.running = False
+        self.command_log = deque(maxlen=100)
 
         self.logger.info(f"WebSocket сервер инициализирован: {host}:{port}")
 
     async def start(self):
         """Запуск WebSocket сервера."""
         try:
+            ssl_context = None
+            if getattr(self.brain.config, "websocket_tls_enabled", False):
+                cert = self.brain.config.websocket_tls_cert
+                key = self.brain.config.websocket_tls_key
+                if not cert or not key:
+                    raise RuntimeError("WEBSOCKET_TLS_CERT и WEBSOCKET_TLS_KEY обязательны")
+                ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ssl_context.load_cert_chain(cert, key)
+
             self.server = await websockets.serve(
                 self.handle_client,
                 self.host,
-                self.port
+                self.port,
+                ssl=ssl_context,
             )
             self.running = True
             self.logger.info(f"✅ WebSocket сервер запущен на {self.host}:{self.port}")
@@ -55,7 +68,7 @@ class JarvisWebSocketServer:
             self.running = False
             self.logger.info("WebSocket сервер остановлен")
 
-    async def handle_client(self, websocket, path):
+    async def handle_client(self, websocket, path=None):
         """Обработка подключений клиентов."""
         client_address = websocket.remote_address
         self.logger.info(f"📱 Новое подключение от {client_address}")
@@ -112,9 +125,9 @@ class JarvisWebSocketServer:
                         "type": "auth_error",
                         "message": result["message"]
                     }))
+                return
 
-            elif msg_type == "command":
-                # Выполнение команды
+            if msg_type in ("command", "get_status", "get_logs", "clear_logs"):
                 if not self.client_info[websocket].get("authenticated"):
                     await websocket.send(json.dumps({
                         "type": "error",
@@ -122,11 +135,19 @@ class JarvisWebSocketServer:
                     }))
                     return
 
+            if msg_type == "command":
+                # Выполнение команды
                 command_text = data.get("text", "")
                 self.logger.info(f"🎯 Команда от мобильного: {command_text}")
 
                 # Выполняем команду через brain
                 result = self.brain.process_command(command_text)
+                self.command_log.append({
+                    "timestamp": datetime.now().isoformat(),
+                    "device": self.client_info[websocket].get("device_name", "Unknown"),
+                    "command": command_text,
+                    "status": result.get("status", "ok") if isinstance(result, dict) else "ok",
+                })
 
                 await websocket.send(json.dumps({
                     "type": "command_result",
@@ -159,6 +180,13 @@ class JarvisWebSocketServer:
                 await websocket.send(json.dumps({
                     "type": "logs_history",
                     "logs": logs
+                }))
+
+            elif msg_type == "clear_logs":
+                self.command_log.clear()
+                await websocket.send(json.dumps({
+                    "type": "logs_history",
+                    "logs": []
                 }))
 
             else:
@@ -200,9 +228,8 @@ class JarvisWebSocketServer:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
 
     def _get_recent_logs(self, limit=50) -> list:
-        """Получение последних логов."""
-        # Здесь должна быть реальная реализация получения логов
-        return []
+        """Получение последних команд из памяти сервера."""
+        return list(self.command_log)[-limit:]
 
     async def broadcast(self, message: dict):
         """Отправка сообщения всем подключённым клиентам."""

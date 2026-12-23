@@ -211,10 +211,8 @@ begin
       Result := False;
     end;
   except
-    on E: Exception do begin
-      DownloadError := Format('{cm:DownloadPageException}: %s', [E.Message]);
-      Result := False;
-    end;
+    DownloadError := '{cm:DownloadPageException}';
+    Result := False;
   end;
    
   DownloadComplete := Result;
