@@ -507,23 +507,36 @@ class JarvisBrain:
             result = self.agent_manager.execute_task(text)
 
             if result.get('status') == 'success':
+                files = result.get('files', {})
+                if files:
+                    self.logger.info(f"Создано файлов: {len(files)}")
+                    save_result = self.file_saver.save_files(
+                        files,
+                        project_name=text,
+                        agent_name=result.get('agent')
+                    )
+                    if save_result.get("status") != "success":
+                        return {
+                            "status": "error",
+                            "message": save_result.get(
+                                "message", "Не удалось сохранить созданные файлы"
+                            ),
+                            "agent": result.get('agent', 'Unknown')
+                        }
+
                 if self.toast_notifications:
-                    agent_name = result.get('agent', 'агент')
                     self.toast_notifications.show_toast(
                         "JARVIS Agent",
                         f"Задача выполнена: {result.get('message', 'успешно')}",
                         duration=5000
                     )
 
-                files = result.get('files', {})
-                if files:
-                    self.logger.info(f"Создано файлов: {len(files)}")
-
                 return {
                     "status": "success",
                     "message": result.get('message', 'Задача выполнена'),
                     "agent": result.get('agent', 'Unknown'),
-                    "files_created": len(files)
+                    "files_created": len(files),
+                    "project_dir": save_result.get("project_dir") if files else None
                 }
             else:
                 return {
