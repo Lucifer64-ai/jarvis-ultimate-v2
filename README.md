@@ -130,6 +130,10 @@ NEWS_API_KEY=your_key_here
 
 ## 🏗️ Сборка установщика Windows
 
+Иконки для Windows и Android генерируются в едином стиле командой
+`python generate_app_icons.py`; дополнительные зависимости не требуются.
+Android PNG-иконки и adaptive icon XML сохраняются в `mobile-app/android/app/src/main/res`.
+
 ### Требования для сборки
 - Python 3.10+
 - PyInstaller (`pip install pyinstaller`)

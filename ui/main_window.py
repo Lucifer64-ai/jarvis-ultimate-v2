@@ -7,6 +7,7 @@ import sys
 import time
 import math
 import threading
+from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -491,6 +492,12 @@ class MainWindow(QMainWindow):
 
         # Настройки окна
         self.setWindowTitle("J.A.R.V.I.S - Ultimate Interface")
+        app_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        icon_path = app_root / "assets" / "jarvis.ico"
+        if not icon_path.is_file():
+            icon_path = app_root / "assets" / "jarvis.svg"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.setGeometry(100, 100, 1400, 900)
         self.setMinimumSize(1000, 700)
 
