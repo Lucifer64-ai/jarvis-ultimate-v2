@@ -211,7 +211,7 @@ begin
       Result := False;
     end;
   except
-    DownloadError := '{cm:DownloadPageException}';
+
     Result := False;
   end;
    
@@ -221,24 +221,25 @@ end;
 function ExtractZip(const ZipPath, DestDir: String): Boolean;
 var
   ResultCode: Integer;
+  ExecSucceeded: Boolean;
 begin
   Result := False;
   try
     ForceDirectories(DestDir);
     
     { Используем PowerShell для распаковки (доступно на Win10+) }
-    ResultCode := Exec('powershell.exe', 
+    ExecSucceeded := Exec('powershell.exe',
       '-NoProfile -Command "Expand-Archive -Force -LiteralPath ''' + ZipPath + ''' -DestinationPath ''' + DestDir + ''' "',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     
-    if ResultCode = 0 then
+    if ExecSucceeded and (ResultCode = 0) then
       Result := True
     else begin
       { Fallback: tar (Win10 1803+) }
-      ResultCode := Exec('cmd.exe', 
+      ExecSucceeded := Exec('cmd.exe',
         '/c tar -xf "' + ZipPath + '" -C "' + DestDir + '"',
         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-      Result := (ResultCode = 0);
+      Result := ExecSucceeded and (ResultCode = 0);
     end;
   except
     Result := False;
