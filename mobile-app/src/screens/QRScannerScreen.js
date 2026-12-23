@@ -1,90 +1,81 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Alert, TouchableOpacity } from 'react-native';
-import { RNCamera } from 'react-native-camera';
+import React, { useState } from 'react';
+import { View, Text, TextInput, StyleSheet, Alert, TouchableOpacity } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function QRScannerScreen({ navigation }) {
-  const [scanning, setScanning] = useState(true);
-  const [lastScan, setLastScan] = useState(null);
+  const [qrDataText, setQrDataText] = useState('');
 
-  const handleBarCodeRead = async (data) => {
-    if (!scanning) return;
+  const saveConnection = async () => {
+    let qrData;
+    try {
+      qrData = JSON.parse(qrDataText);
+    } catch {
+      Alert.alert('Ошибка', 'Вставьте корректные JSON-данные из QR-кода JARVIS');
+      return;
+    }
 
-    setScanning(false);
+    if (
+      qrData.type !== 'jarvis_connection' ||
+      typeof qrData.server_ip !== 'string' ||
+      !qrData.server_ip ||
+      !qrData.server_port ||
+      typeof qrData.auth_token !== 'string' ||
+      !qrData.auth_token
+    ) {
+      Alert.alert('Ошибка', 'В данных не найдены параметры подключения JARVIS');
+      return;
+    }
+
+    if (qrData.expires_at && Date.now() / 1000 > Number(qrData.expires_at)) {
+      Alert.alert('Ошибка', 'QR-код истёк. Создайте новый на компьютере.');
+      return;
+    }
 
     try {
-      const qrData = JSON.parse(data.data);
-
-      // Проверяем тип QR-кода
-      if (qrData.type !== 'jarvis_connection') {
-        Alert.alert('Ошибка', 'Это не QR-код JARVIS');
-        setScanning(true);
-        return;
-      }
-
-      // Проверяем срок действия
-      const now = Math.floor(Date.now() / 1000);
-      if (now > qrData.expires_at) {
-        Alert.alert('Ошибка', 'QR-код истёк');
-        setScanning(true);
-        return;
-      }
-
-      // Сохраняем данные подключения
-      await AsyncStorage.setItem('server_ip', qrData.server_ip);
-      await AsyncStorage.setItem('server_port', qrData.server_port.toString());
-      await AsyncStorage.setItem('auth_token', qrData.auth_token);
-      await AsyncStorage.setItem('server_tls', qrData.tls === true ? 'true' : 'false');
-
+      await AsyncStorage.multiSet([
+        ['server_ip', qrData.server_ip],
+        ['server_port', String(qrData.server_port)],
+        ['auth_token', qrData.auth_token],
+        ['server_tls', qrData.tls === true ? 'true' : 'false'],
+      ]);
       Alert.alert(
         'Успешно!',
-        `Подключение к JARVIS установлено!\nIP: ${qrData.server_ip}:${qrData.server_port}`,
-        [
-          {
-            text: 'OK',
-            onPress: () => navigation.navigate('Home')
-          }
-        ]
+        `Данные подключения сохранены для ${qrData.server_ip}:${qrData.server_port}`,
+        [{ text: 'OK', onPress: () => navigation.navigate('Home') }]
       );
-
-    } catch (e) {
-      Alert.alert('Ошибка', 'Не удалось прочитать QR-код');
-      setScanning(true);
+    } catch (error) {
+      Alert.alert('Ошибка', `Не удалось сохранить подключение: ${error.message}`);
     }
   };
 
   return (
     <View style={styles.container}>
-      <RNCamera
-        style={styles.camera}
-        onBarCodeRead={scanning ? handleBarCodeRead : undefined}
-        captureAudio={false}
-        type={RNCamera.Constants.Type.back}
-        flashMode={RNCamera.Constants.FlashMode.auto}
-      >
-        <View style={styles.overlay}>
-          <View style={styles.scanArea}>
-            <Text style={styles.scanText}>
-              Наведите камеру на QR-код JARVIS
-            </Text>
-          </View>
-
-          <View style={styles.infoBox}>
-            <Text style={styles.infoText}>
-              📱 Откройте JARVIS на компьютере{'\n'}
-              🖥️ Перейдите в раздел "Подключение"{'\n'}
-              🔳 Покажите QR-код камере
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.cancelButton}
-            onPress={() => navigation.goBack()}
-          >
-            <Text style={styles.cancelButtonText}>Отмена</Text>
-          </TouchableOpacity>
-        </View>
-      </RNCamera>
+      <View style={styles.card}>
+        <Text style={styles.title}>Подключение к JARVIS</Text>
+        <Text style={styles.instructions}>
+          Скопируйте JSON-данные QR-кода с компьютера и вставьте их сюда.
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={qrDataText}
+          onChangeText={setQrDataText}
+          placeholder='{"type":"jarvis_connection", ...}'
+          placeholderTextColor="#777"
+          multiline
+          autoCapitalize="none"
+          autoCorrect={false}
+          textAlignVertical="top"
+        />
+        <TouchableOpacity style={styles.connectButton} onPress={saveConnection}>
+          <Text style={styles.connectButtonText}>Сохранить подключение</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.cancelButton}
+          onPress={() => navigation.goBack()}
+        >
+          <Text style={styles.cancelButtonText}>Отмена</Text>
+        </TouchableOpacity>
+      </View>
     </View>
   );
 }
@@ -92,55 +83,58 @@ export default function QRScannerScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000'
-  },
-  camera: {
-    flex: 1
-  },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: '#0f0f1e',
     justifyContent: 'center',
-    alignItems: 'center'
-  },
-  scanArea: {
-    width: 250,
-    height: 250,
-    borderWidth: 2,
-    borderColor: '#00d4ff',
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,212,255,0.1)'
-  },
-  scanText: {
-    color: '#fff',
-    fontSize: 16,
-    textAlign: 'center',
-    padding: 20
-  },
-  infoBox: {
-    marginTop: 30,
     padding: 20,
-    backgroundColor: 'rgba(26,26,46,0.9)',
-    borderRadius: 10,
-    marginHorizontal: 20
   },
-  infoText: {
+  card: {
+    backgroundColor: '#1a1a2e',
+    borderRadius: 12,
+    padding: 20,
+  },
+  title: {
+    color: '#00d4ff',
+    fontSize: 22,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  instructions: {
     color: '#fff',
     fontSize: 14,
-    lineHeight: 24
+    marginBottom: 12,
+  },
+  input: {
+    minHeight: 150,
+    backgroundColor: '#0f0f1e',
+    color: '#fff',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 16,
+    fontSize: 13,
+  },
+  connectButton: {
+    backgroundColor: '#00d4ff',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  connectButtonText: {
+    color: '#0f0f1e',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   cancelButton: {
-    marginTop: 30,
-    backgroundColor: '#ff4444',
-    paddingHorizontal: 30,
-    paddingVertical: 15,
-    borderRadius: 10
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#ff4444',
+    padding: 14,
+    borderRadius: 8,
+    alignItems: 'center',
   },
   cancelButtonText: {
-    color: '#fff',
+    color: '#ff6666',
     fontSize: 16,
-    fontWeight: 'bold'
-  }
+    fontWeight: 'bold',
+  },
 });
