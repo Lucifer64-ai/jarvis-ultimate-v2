@@ -134,6 +134,10 @@ python main.py
 - `ai.llama_cpp.max_ram_gb` — бюджет RAM под модель; `python scripts/setup_models.py --llm qwen2.5-14b`
 - `ai.llama_cpp.cpu_only: true` — не использовать VRAM вообще (0 слоёв на GPU, видеокарта остаётся
   свободной; модель считает CPU i7-14700). Уберите/поставьте `false` для ускорения на GPU.
+- `ai.llama_cpp.lazy_load: true` — модель не висит в RAM постоянно, грузится при первом запросе.
+- `gaming_mode.*` и **тихий режим** — команды «тихий режим» / «не мешай» / «игровой профиль»:
+  временно выгружает LLM из RAM, останавливает мониторинг/проактивные задачи/голос/HUD/агента и
+  ограничивает потоки LLM (`gaming_mode.n_threads`). «Обычный режим» — вернуть всё обратно.
 - `game_agent.enabled/require_confirmation/max_steps` — настройки ИИ-агента
 - `ai.model` — модель (gpt-4, llama3.2, etc.)
 - `voice.enabled` — включить голос

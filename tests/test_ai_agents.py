@@ -194,5 +194,78 @@ class HardwareProfileTests(unittest.TestCase):
             hp.detect_vram_gb, hp.detect_ram_gb = old_vram, old_ram
 
 
+
+
+class QuietModeAndLazyLoadTests(unittest.TestCase):
+    def test_llama_unload_and_lazy_ready(self):
+        from types import SimpleNamespace
+        from ai.llama_cpp_integration import LlamaCppIntegration
+
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        cfg = Mock()
+        cfg.get.return_value = {"lazy_load": True}
+        b.config = cfg
+        llama = LlamaCppIntegration.__new__(LlamaCppIntegration)
+        llama.brain = b
+        llama.logger = Mock()
+        import tempfile
+        from pathlib import Path
+        llama.model_path = "models/llm/nonexistent.gguf"
+        llama.model_dir = Path(tempfile.mkdtemp())
+        llama.lazy_load = True
+        llama.llama_installed = True
+        llama.is_available = False
+        llama.model = object()
+        llama.model_name = "x.gguf"
+        llama.last_tokens_per_sec = None
+        llama.last_load_seconds = None
+        llama.conversation_history = []
+        llama.max_history = 20
+        self.assertTrue(llama.is_ready() is False)  # файла нет
+        out = llama.unload()
+        self.assertEqual(out["status"], "ok")
+        self.assertIsNone(llama.model)
+
+    def test_quiet_mode_pauses_and_restores(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.quiet_mode = False
+        b.command_processor = None
+        b.pending_destructive_action = None
+        cfg = Mock()
+        cfg.get.side_effect = lambda key, default=None: (
+            {"n_threads": 6, "unload_llm": True, "pause_system_monitor": True,
+             "pause_proactive": True, "pause_voice": True, "pause_hud": True}
+            if key == "gaming_mode" else default
+        )
+        b.config = cfg
+        b.system_monitor = Mock()
+        b.proactive_assistant = Mock()
+        b.voice_recognizer = Mock()
+        b.holographic_hud = Mock()
+        b.game_agent = Mock(running=False)
+        llama = Mock()
+        llama.n_threads = 16
+        b.llm_router = Mock(llama_cpp=llama)
+
+        res = b.set_quiet_mode(True)
+        self.assertEqual(res["status"], "ok")
+        self.assertTrue(b.quiet_mode)
+        b.system_monitor.stop.assert_called_once()
+        b.proactive_assistant.stop.assert_called_once()
+        b.voice_recognizer.stop_listening.assert_called_once()
+        b.holographic_hud.stop.assert_called_once()
+        llama.unload.assert_called_once()
+        self.assertEqual(llama.n_threads, 6)
+
+        res = b.set_quiet_mode(False)
+        self.assertFalse(b.quiet_mode)
+        b.system_monitor.start.assert_called_once()
+        b.proactive_assistant.start.assert_called_once()
+        b.voice_recognizer.start_listening.assert_called_once()
+        self.assertEqual(llama.n_threads, 16)
+
+
 if __name__ == "__main__":
     unittest.main()

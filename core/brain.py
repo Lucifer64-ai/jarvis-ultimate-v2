@@ -63,6 +63,7 @@ class JarvisBrain:
         self.modules = {}
         self.running = False
         self.pending_destructive_action = None
+        self.quiet_mode = False
         self.gui_enabled = self.config.get("ui.hud_enabled", True)
         self.logger.info("JARVIS Brain инициализирован")
         self._init_modules()
@@ -751,6 +752,14 @@ class JarvisBrain:
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
 
+        # === Тихий/игровой режим (пауза фоновой нагрузки: LLM, HUD, мониторинг) ===
+        if any(w in text_lower for w in [
+            "тихий режим", "тихого режим", "тихом режим", "режим тишины", "не мешай",
+            "пауза ии", "игровой профиль", "режим экономии", "тихий профиль",
+            "выключи тихий", "выйди из тихого", "обычный режим", "статус тих",
+        ]):
+            return self._handle_quiet_mode_command(text_lower)
+
         # === Локальный ИИ: статус/режим ===
         if any(w in text_lower for w in [
             "какой ии", "статус ии", "локальная модель", "какие модели ии",
@@ -981,6 +990,139 @@ class JarvisBrain:
             return self.llm_router.chat(text)
 
         return {"status": "ok", "message": "Команда не распознана", "text": text}
+
+    def _handle_quiet_mode_command(self, text: str) -> Dict:
+        """Тихий/игровой режим: пауза фоновой нагрузки, чтобы не мешать играм."""
+        if any(w in text for w in ["выключи", "выйди", "обычный режим", "отключи"]):
+            return self.set_quiet_mode(False)
+        if any(w in text for w in ["статус", "проверь"]):
+            on = getattr(self, "quiet_mode", False)
+            return {"status": "ok", "message": f"Тихий режим: {'включён' if on else 'выключен'}"}
+        return self.set_quiet_mode(True)
+
+    def set_quiet_mode(self, enabled: bool) -> Dict:
+        """Включить/выключить тихий (игровой) режим.
+
+        Пауза фоновой нагрузки:
+        - LLM выгружается из RAM (если не отвечает прямо сейчас);
+        - агент, HUD, мониторинг, проактивные задачи, распознавание речи — стоп;
+        - потоки LLM ограничиваются значением gaming.n_threads.
+        Выход из режима возвращает всё обратно.
+        """
+        cfg = self.config.get("gaming_mode", {}) or {}
+        if enabled and getattr(self, "quiet_mode", False):
+            return {"status": "ok", "message": "Тихий режим уже включён"}
+
+        paused: list = []
+        resumed: list = []
+
+        if enabled:
+            self.quiet_mode = True
+            # Агент
+            try:
+                if getattr(self, "game_agent", None) and self.game_agent.running:
+                    self.game_agent.stop()
+                    paused.append("game_agent")
+            except Exception:
+                pass
+            # Мониторинг системы
+            if cfg.get("pause_system_monitor", True):
+                try:
+                    if getattr(self, "system_monitor", None):
+                        self.system_monitor.stop()
+                        paused.append("system_monitor")
+                except Exception:
+                    pass
+            # Проактивный ассистент
+            if cfg.get("pause_proactive", True):
+                try:
+                    if getattr(self, "proactive_assistant", None):
+                        self.proactive_assistant.stop()
+                        paused.append("proactive_assistant")
+                except Exception:
+                    pass
+            # Голосовое распознавание
+            if cfg.get("pause_voice", True):
+                try:
+                    if getattr(self, "voice_recognizer", None):
+                        self.voice_recognizer.stop_listening()
+                        paused.append("voice_recognizer")
+                except Exception:
+                    pass
+            # HUD
+            if cfg.get("pause_hud", True):
+                try:
+                    if getattr(self, "holographic_hud", None):
+                        self.holographic_hud.stop()
+                        paused.append("holographic_hud")
+                except Exception:
+                    pass
+            # Локальная LLM — выгружаем из RAM, чтобы освободить память
+            if cfg.get("unload_llm", True):
+                try:
+                    router = getattr(self, "llm_router", None)
+                    llama = getattr(router, "llama_cpp", None) if router else None
+                    if llama is not None and hasattr(llama, "unload"):
+                        llama.unload()
+                        paused.append("llm")
+                except Exception:
+                    pass
+            self._apply_quiet_threads(True, cfg)
+            return {
+                "status": "ok",
+                "message": "Тихий (игровой) режим включён: фоновая нагрузка приостановлена"
+                           + (f" ({', '.join(paused)})" if paused else ""),
+                "paused": paused,
+            }
+
+        # выключение
+        self.quiet_mode = False
+        self._apply_quiet_threads(False, cfg)
+        if cfg.get("pause_system_monitor", True):
+            try:
+                if getattr(self, "system_monitor", None):
+                    self.system_monitor.start()
+                    resumed.append("system_monitor")
+            except Exception:
+                pass
+        if cfg.get("pause_proactive", True):
+            try:
+                if getattr(self, "proactive_assistant", None):
+                    self.proactive_assistant.start()
+                    resumed.append("proactive_assistant")
+            except Exception:
+                pass
+        if cfg.get("pause_voice", True):
+            try:
+                if getattr(self, "voice_recognizer", None):
+                    self.voice_recognizer.start_listening()
+                    resumed.append("voice_recognizer")
+            except Exception:
+                pass
+        return {
+            "status": "ok",
+            "message": "Тихий режим выключен: фоновая нагрузка возобновлена"
+                       + (f" ({', '.join(resumed)})" if resumed else ""),
+            "resumed": resumed,
+        }
+
+    def _apply_quiet_threads(self, enabled: bool, cfg: dict):
+        """Ограничить потоки LLM в тихом режиме (освободить ядра для игр)."""
+        try:
+            router = getattr(self, "llm_router", None)
+            llama = getattr(router, "llama_cpp", None) if router else None
+            if llama is None:
+                return
+            quiet_threads = cfg.get("n_threads", 6)
+            if enabled:
+                llama._saved_threads = getattr(llama, "n_threads", None)
+                llama.n_threads = int(quiet_threads)
+            else:
+                saved = getattr(llama, "_saved_threads", None)
+                if saved is not None:
+                    llama.n_threads = saved
+        except Exception:
+            pass
 
     def _handle_ai_status_command(self, text: str) -> Dict:
         """Статус локального ИИ и переключение режима LLM."""

@@ -21,7 +21,8 @@
       "auto_download": true,
       "model_dir": "models/llm",
       "max_ram_gb": 20,
-      "cpu_only": true
+      "cpu_only": true,
+      "lazy_load": true
     },
     "vision_model": "gpt-4o-mini"
   },
@@ -216,5 +217,14 @@
     "enabled": true,
     "auto_analyze_patterns": true,
     "min_confidence": 0.7
+  },
+  "gaming_mode": {
+    "enabled": false,
+    "n_threads": 6,
+    "unload_llm": true,
+    "pause_hud": true,
+    "pause_system_monitor": true,
+    "pause_proactive": true,
+    "pause_voice": true
   }
 }

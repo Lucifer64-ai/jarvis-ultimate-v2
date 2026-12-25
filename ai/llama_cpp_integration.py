@@ -28,6 +28,7 @@ class LlamaCppIntegration:
         self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
         self.max_ram_gb = llama_config.get("max_ram_gb")
         self.cpu_only = bool(llama_config.get("cpu_only", False))
+        self.lazy_load = bool(llama_config.get("lazy_load", True))
         self.n_ctx = int(llama_config.get("n_ctx", 4096))
         self._n_threads_cfg = llama_config.get("n_threads", None)
         self._n_gpu_layers_cfg = llama_config.get("n_gpu_layers", 0)
@@ -63,7 +64,14 @@ class LlamaCppIntegration:
         path = self._resolve_model()
         if path:
             self.model_path = str(path)
-            self._load_model(self.model_path)
+            if self.lazy_load:
+                # Не держим модель в RAM постоянно — грузим при первом запросе
+                self.logger.info(
+                    "Локальная LLM: %s (ленивая загрузка — при первом запросе)",
+                    Path(self.model_path).name,
+                )
+            else:
+                self._load_model(self.model_path)
         else:
             self.logger.info(
                 "Локальная LLM: GGUF модель не найдена в %s (python scripts/setup_models.py)",
@@ -144,7 +152,45 @@ class LlamaCppIntegration:
         return {"status": "error", "message": f"Не удалось загрузить: {model_path}"}
 
     def is_ready(self) -> bool:
-        return self.is_available and self.model is not None
+        if self.is_available and self.model is not None:
+            return True
+        # Модель может быть ещё не загружена (lazy) — считаем готовой, если файл есть
+        if self.lazy_load and self.llama_installed and self._model_file():
+            return True
+        return False
+
+    def _model_file(self) -> Optional[Path]:
+        if self.model_path:
+            p = Path(self.model_path)
+            if p.exists():
+                return p
+        return self._resolve_model()
+
+    def ensure_loaded(self) -> bool:
+        """Загрузить модель по требованию (для lazy-режима)."""
+        if self.model is not None and self.is_available:
+            return True
+        path = self._model_file()
+        if not path:
+            return False
+        self.model_path = str(path)
+        return self._load_model(self.model_path)
+
+    def unload(self) -> Dict:
+        """Выгрузить модель из RAM (освобождает память)."""
+        try:
+            if self.model is not None:
+                # освобождаем нативную память, если API позволяет
+                close = getattr(self.model, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+        finally:
+            self.model = None
+            self.is_available = False
+        return {"status": "ok", "message": "Локальная LLM выгружена из памяти"}
 
     def _messages(self, message: str, context: str = "") -> List[Dict]:
         messages: List[Dict] = [{"role": "system", "content": JARVIS_SYSTEM_PROMPT}]
@@ -163,6 +209,8 @@ class LlamaCppIntegration:
                 "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге "
                            "или запустите: python scripts/setup_models.py",
             }
+        if self.model is None and not self.ensure_loaded():
+            return {"status": "error", "message": "Не удалось загрузить локальную модель"}
         try:
             self.conversation_history.append({"role": "user", "content": message})
             if len(self.conversation_history) > self.max_history:
@@ -225,6 +273,8 @@ class LlamaCppIntegration:
     def complete_json(self, instruction: str, max_tokens: int = 256) -> Optional[str]:
         """Генерация JSON-ответа по инструкции (для AI-агента), локально."""
         if not self.is_ready():
+            return None
+        if self.model is None and not self.ensure_loaded():
             return None
         try:
             messages = [
