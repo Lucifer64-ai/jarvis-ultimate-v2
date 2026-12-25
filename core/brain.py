@@ -220,11 +220,18 @@ class JarvisBrain:
             self.logger.error(f"Ошибка загрузки LLM Router: {e}")
             self.llm_router = None
 
-        # Инициализация HUD
+        # Инициализация HUD (PyQt QWidget нельзя создавать до QApplication)
         try:
-            from hud.jarvis_hud import JarvisHUD
-            self.hud = JarvisHUD(self)
-            self.logger.info("Модуль HUD загружен")
+            from PyQt5.QtWidgets import QApplication as _QApplication
+            if _QApplication.instance() is None:
+                self.hud = None
+                self.logger.info("HUD: QApplication ещё не создан, HUD будет создан в GUI-потоке")
+            else:
+                from hud.jarvis_hud import JarvisHUD
+                self.hud = JarvisHUD(self)
+                self.logger.info("Модуль HUD загружен")
+        except ImportError:
+            self.hud = None
         except Exception as e:
             self.logger.error(f"Ошибка загрузки HUD: {e}")
             self.hud = None
@@ -815,14 +822,18 @@ class JarvisBrain:
                 }
             return self.user_memory.list_preferences()
 
-        # Holographic HUD
-        if any(word in text_lower for word in ["худа", "открой худа", "скрой худа", "голографический худа"]):
+        # Holographic HUD (круговая голограмма J.A.R.V.I.S.)
+        if any(word in text_lower for word in ["худа", "открой худа", "скрой худа", "голографический худа", "голограмм", "голограмма джарвис"]):
             if not self.holographic_hud:
                 return {"status": "error", "message": "Holographic HUD недоступен"}
-            if "скрой" in text_lower:
+            if any(w in text_lower for w in ["скрой", "закрой", "останови", "выключи"]):
                 self.holographic_hud.stop()
-                return {"status": "ok", "message": "HUD скрыт"}
-            return {"status": "ok", "message": "HUD запущен в фоновом режиме"}
+                return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. скрыта"}
+            if getattr(self.holographic_hud, "running", False):
+                return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. уже запущена"}
+            import threading as _threading
+            _threading.Thread(target=self.holographic_hud.start, daemon=True).start()
+            return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. запущена"}
 
         # === Редактор переменных окружения (.env.example) ===
         # Проверяется до "открой ...", иначе "открой env" уходит в app_launcher.

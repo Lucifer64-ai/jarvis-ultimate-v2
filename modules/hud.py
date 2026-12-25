@@ -12,72 +12,14 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen, QBrush, QRadialGradient
 import psutil
 import threading
 
+from ui.jarvis_hologram import JarvisHologramWidget
 
-class ArcReactorWidget(QWidget):
-    """Центральный виджет - Arc Reactor с голографической волной."""
+
+class ArcReactorWidget(JarvisHologramWidget):
+    """Голограмма J.A.R.V.I.S. (совместимое имя класса для старых импортов)."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(200, 200)
-        self.pulse_phase = 0
-        self.voice_level = 0.0
-
-        # Таймер анимации
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._animate)
-        self.timer.start(50)
-
-    def _animate(self):
-        """Анимация пульсации."""
-        self.pulse_phase += 0.1
-        if self.pulse_phase > 6.28:
-            self.pulse_phase = 0
-        self.update()
-
-    def set_voice_level(self, level: float):
-        """Установить уровень голоса."""
-        self.voice_level = max(0.0, min(1.0, level))
-        self.update()
-
-    def paintEvent(self, event):
-        """Отрисовка Arc Reactor."""
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        center_x = self.width() // 2
-        center_y = self.height() // 2
-        radius = 80
-
-        # Пульсация
-        pulse = (self.pulse_phase.sin() + 1) / 2 if hasattr(self.pulse_phase, 'sin') else 0.5
-        pulse_radius = radius + pulse * 10
-
-        # Внешнее свечение
-        gradient = QRadialGradient(center_x, center_y, pulse_radius)
-        gradient.setColorAt(0, QColor(0, 200, 255, 100))
-        gradient.setColorAt(0.5, QColor(0, 150, 255, 50))
-        gradient.setColorAt(1, QColor(0, 100, 255, 0))
-
-        painter.setBrush(QBrush(gradient))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(center_x - pulse_radius, center_y - pulse_radius, 
-                          pulse_radius * 2, pulse_radius * 2)
-
-        # Внутренний круг
-        painter.setPen(QPen(QColor(0, 200, 255, 200), 3))
-        painter.setBrush(QBrush(QColor(0, 50, 100, 100)))
-        painter.drawEllipse(center_x - radius, center_y - radius, radius * 2, radius * 2)
-
-        # Голографическая волна
-        if self.voice_level > 0:
-            wave_height = self.voice_level * 30
-            painter.setPen(QPen(QColor(0, 255, 255, 200), 2))
-
-            for i in range(5):
-                offset = i * 10 - 20
-                amplitude = wave_height * (1 - abs(offset) / 30)
-                painter.drawLine(center_x + offset - 5, center_y - amplitude,
-                               center_x + offset + 5, center_y + amplitude)
+        super().__init__(parent, size=240, show_status=True)
 
 
 class SystemPanel(QWidget):
@@ -158,12 +100,6 @@ class JarvisHUD(QMainWindow):
         self.logger = brain.logger
         self._disk_path = self._get_disk_path()
 
-    def _get_disk_path(self) -> str:
-        """Получение пути для проверки диска в зависимости от ОС."""
-        if platform.system() == "Windows":
-            return os.getenv("SystemDrive", "C:") + "\\"
-        return "/"
-
         # Настройки окна
         self.setWindowTitle("JARVIS HUD")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -199,7 +135,7 @@ class JarvisHUD(QMainWindow):
 
         main_layout.addLayout(top_layout)
 
-        # Центр - Arc Reactor
+        # Центр - голограмма J.A.R.V.I.S.
         center_layout = QHBoxLayout()
         center_layout.addStretch()
 
@@ -236,6 +172,12 @@ class JarvisHUD(QMainWindow):
         self.voice_level_signal.connect(self.arc_reactor.set_voice_level)
 
         self.logger.info("JARVIS HUD инициализирован")
+
+    def _get_disk_path(self) -> str:
+        """Получение пути для проверки диска в зависимости от ОС."""
+        if platform.system() == "Windows":
+            return os.getenv("SystemDrive", "C:") + "\\"
+        return "/"
 
     def _update_data(self):
         """Обновление системных данных."""

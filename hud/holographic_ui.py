@@ -1,6 +1,6 @@
 """
 Holographic HUD Interface - Голографический интерфейс JARVIS
-Голографический интерфейс поверх рабочего стола в стиле Iron Man
+Круглая голограмма J.A.R.V.I.S. поверх рабочего стола (стиль JARVIS, не Iron Man).
 """
 
 import math
@@ -10,9 +10,11 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Optional
 
 import psutil
-from PyQt5.QtCore import Qt, QTimer, QRect, QRectF, QPointF, QPainterPath, pyqtSignal
-from PyQt5.QtGui import QColor, QPen, QBrush, QFont, QRadialGradient
-from PyQt5.QtWidgets import QApplication, QWidget, QPainter, QDesktopWidget
+from PyQt5.QtCore import Qt, QTimer, QRect, QRectF, QPointF, pyqtSignal
+from PyQt5.QtGui import QColor, QPen, QBrush, QFont, QRadialGradient, QPainterPath, QPainter
+from PyQt5.QtWidgets import QApplication, QWidget
+
+from ui.jarvis_hologram import JarvisHologramWidget
 
 
 class HolographicHUD(QWidget):
@@ -25,10 +27,16 @@ class HolographicHUD(QWidget):
     def __init__(self, brain=None):
         super().__init__()
         self.brain = brain
-        self.setWindowTitle("JARVIS HUD")
+        self.setWindowTitle("JARVIS Hologram")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setGeometry(QDesktopWidget().screenGeometry())
+        screen = QApplication.primaryScreen()
+        self.setGeometry(screen.geometry() if screen else QRect(0, 0, 1280, 720))
+
+        # Голограмма J.A.R.V.I.S. (отрисовывается в центре поверх виджета)
+        self.hologram = JarvisHologramWidget(size=360, show_status=False)
+        self.hologram.setParent(self)
+        self.hologram.hide()
 
         self.color_primary = QColor(0, 200, 255, 200)
         self.color_secondary = QColor(0, 150, 255, 150)
@@ -120,49 +128,25 @@ class HolographicHUD(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         width, height = self.width(), self.height()
         center_x, center_y = width // 2, height // 2
-        self.draw_arc_reactor(painter, center_x, center_y, 150)
+        self.draw_hologram(painter, center_x, center_y)
         self.draw_system_panels(painter, width, height)
         if self.voice_active:
             self.draw_voice_wave(painter, center_x, center_y + 200)
         self.draw_status(painter, center_x, height - 100)
         painter.end()
 
-    def draw_arc_reactor(self, painter: QPainter, x: int, y: int, radius: int):
-        pulse = math.sin(self.animation_time * 2) * 0.2 + 0.8
-        gradient = QRadialGradient(x, y, radius * 1.5)
-        gradient.setColorAt(0, QColor(0, 200, 255, int(100 * pulse)))
-        gradient.setColorAt(0.5, QColor(0, 150, 255, int(50 * pulse)))
-        gradient.setColorAt(1, QColor(0, 100, 255, 0))
-        painter.setBrush(QBrush(gradient))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(QPointF(x, y), radius * 1.5, radius * 1.5)
+    def draw_hologram(self, painter: QPainter, x: int, y: int):
+        """Отрисовать круглую голограмму J.A.R.V.I.S. по центру."""
+        from PyQt5.QtGui import QRegion
 
-        pen = QPen(self.color_primary, 3)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(QPointF(x, y), radius, radius)
-
-        pen.setColor(self.color_secondary)
-        pen.setWidth(2)
-        painter.setPen(pen)
-        painter.drawEllipse(QPointF(x, y), radius * 0.7, radius * 0.7)
-
-        painter.setBrush(QBrush(self.color_accent))
-        painter.setPen(Qt.NoPen)
-        for i in range(8):
-            angle = math.radians((self.animation_time * 50 + i * 45) % 360)
-            painter.drawEllipse(
-                QPointF(
-                    x + math.cos(angle) * radius * 0.85,
-                    y + math.sin(angle) * radius * 0.85,
-                ),
-                5,
-                5,
-            )
-
-        painter.setPen(QPen(self.color_text))
-        painter.setFont(self.font_cpu)
-        painter.drawText(QRectF(x - 50, y - 30, 100, 60), Qt.AlignCenter, f"{int(self.cpu_usage)}%")
+        size = min(360, max(120, int(min(self.width(), self.height()) * 0.55)))
+        if self.hologram.width() != size:
+            self.hologram.setFixedSize(size, size)
+        target = QRect(int(x - size / 2), int(y - size / 2), size, size)
+        painter.save()
+        self.hologram.render(painter, target.topLeft(), QRegion(self.hologram.rect()),
+                             QWidget.DrawChildren)
+        painter.restore()
 
     def draw_system_panels(self, painter: QPainter, width: int, height: int):
         self.draw_panel(painter, 50, 50, 300, 150, "ВРЕМЯ", [time.strftime("%H:%M:%S"), time.strftime("%d.%m.%Y")])
@@ -205,6 +189,7 @@ class HolographicHUD(QWidget):
     def _apply_status(self, status: str):
         if self.status != status:
             self.status = status
+            self.hologram.set_status(status)
             self.update(QRect(self.width() // 2 - 120, self.height() - 110, 240, 60))
 
     def set_voice_active(self, active: bool):
@@ -213,6 +198,7 @@ class HolographicHUD(QWidget):
     def _apply_voice_active(self, active: bool):
         if self.voice_active != active:
             self.voice_active = active
+            self.hologram.set_voice_active(active)
             cx, cy = self.width() // 2, self.height() // 2
             self.update(QRect(cx - 220, cy + 140, 440, 120))
 

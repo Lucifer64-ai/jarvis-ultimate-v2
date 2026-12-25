@@ -41,6 +41,15 @@ def _openai_api_key(brain) -> str:
         return ""
 
 
+def _gui_available() -> bool:
+    """Можно ли запускать Qt GUI (есть ли дисплей/платформа)."""
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return os.environ["QT_QPA_PLATFORM"] != ""
+    if os.name == "nt" or sys.platform == "darwin":
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def enable_windows_autostart():
     """Включить автозапуск JARVIS при включении ПК (Windows)."""
     if os.name != "nt":
@@ -274,7 +283,9 @@ def main():
         brain.start()
 
         # Запуск графического интерфейса JARVIS (живое окно с анимациями)
-        if brain.gui_enabled:
+        if brain.gui_enabled and not _gui_available():
+            print("⏭️ GUI недоступен (нет дисплея), запуск в консольном режиме")
+        if brain.gui_enabled and _gui_available():
             try:
                 from ui.main_window import run_interface
                 # GUI запускается в основном потоке (Qt требует это)

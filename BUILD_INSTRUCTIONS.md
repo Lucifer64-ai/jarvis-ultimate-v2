@@ -82,7 +82,7 @@ Creates installer from existing `dist\JARVIS` folder
 ### Executable (PyInstaller)
 - All Python modules: `core`, `modules`, `ai`, `voice`, `ui`, `automation`, `smart_home`, `mobile`, `agents`, `hardware`, `scripts`
 - Configuration: `config.json`, `.env.example`, `README.md`
-- Assets: `assets\jarvis.ico` (auto-generated if missing)
+- Assets: `assets\jarvis.ico` (bundled static J.A.R.V.I.S. icon)
 - Version info: `build\version_info.txt`
 - Hidden imports for all dependencies
 
@@ -119,8 +119,7 @@ python build.py --clean
 - Add missing imports to hiddenimports list
 
 ### Icon not showing
-- Ensure `assets/jarvis.ico` exists
-- Or let build.py auto-generate one (requires Pillow)
+- Ensure `assets/jarvis.ico` exists (bundled in the repository)
 
 ### UPX compression fails
 ```cmd
