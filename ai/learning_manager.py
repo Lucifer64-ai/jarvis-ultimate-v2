@@ -108,7 +108,11 @@ class LearningManager:
             status["modules"]["adaptive_ml"] = self.adaptive_ml.get_training_stats()
 
         if self.alias_system:
-            status["modules"]["alias_system"] = self.alias_system.get_alias_stats()
+            try:
+                aliases = self.alias_system.list_aliases()
+                status["modules"]["alias_system"] = {"count": len(aliases), "aliases": aliases[:10]}
+            except Exception as error:
+                status["modules"]["alias_system"] = {"error": str(error)}
 
         if self.user_profile:
             status["modules"]["user_profile"] = self.user_profile.get_statistics()

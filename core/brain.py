@@ -53,6 +53,10 @@ class JarvisBrain:
         self.user_memory = None
         self.holographic_hud = None
 
+        # AI агенты/обучение
+        self.game_agent = None
+        self.vision = None
+
         # Voice Personality
         self.voice_personality = None
 
@@ -343,6 +347,42 @@ class JarvisBrain:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модуля System: {e}")
             self.system_module = None
+
+        # Vision Module (анализ экрана через мультимодальную модель)
+        try:
+            from ai.vision import VisionModule
+            api_key = (
+                self.config.openai_api_key
+                or self.config.get_env("OPENAI_API_KEY")
+                or self.config.get("ai.api_key", "")
+                or ""
+            )
+            self.vision = VisionModule(
+                api_key=api_key,
+                model=self.config.get("ai.vision_model", "gpt-4o-mini"),
+            )
+            self.logger.info("Модуль Vision загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля Vision: {e}")
+            self.vision = None
+
+        # AI Game / Desktop Agent (следит за экраном, управляет мышью/клавиатурой)
+        try:
+            from ai.game_agent import GameAgent
+            self.game_agent = GameAgent(self)
+            self.logger.info("Модуль AI Game Agent загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки AI Game Agent: {e}")
+            self.game_agent = None
+
+        # Learning Manager (координация обучающихся модулей)
+        try:
+            from ai.learning_manager import LearningManager
+            self.learning_manager = LearningManager(self)
+            self.logger.info("Модуль Learning Manager загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки Learning Manager: {e}")
+            self.learning_manager = None
 
         # Реестр модулей для voice/commands.py и статуса
         self.modules = {
@@ -643,6 +683,8 @@ class JarvisBrain:
                 result = self._handle_system_control_commands(action)
                 self._write_audit_log("confirmed", action, result)
                 return result or {"status": "error", "message": "Ожидаемое действие недоступно"}
+            if self.game_agent and self.game_agent._pending_task:
+                return self.game_agent.confirm_pending()
             return {"status": "error", "message": "Нет команды, ожидающей подтверждения"}
 
         if text_lower in ("отмена", "отменить", "нет"):
@@ -650,6 +692,10 @@ class JarvisBrain:
                 self.pending_destructive_action = None
                 self._write_audit_log("cancelled", text_lower, {"status": "ok"})
                 return {"status": "ok", "message": "Опасное действие отменено"}
+            if self.game_agent and self.game_agent._pending_task:
+                return self.game_agent.cancel_pending()
+            if self.game_agent and self.game_agent.running:
+                return self.game_agent.stop()
 
         if self.hud:
             self.hud.set_status("PROCESSING")
@@ -659,6 +705,14 @@ class JarvisBrain:
         if self.hud:
             self.hud.set_status("IDLE")
             self.hud.set_voice_active(False)
+        # Обучение: фиксируем команду в истории для анализа паттернов
+        try:
+            lm = getattr(self, "learning_manager", None)
+            if lm and getattr(lm, "user_profile", None):
+                lm.user_profile.log_command(text)
+                lm.user_profile.update_activity()
+        except Exception as e:
+            self.logger.debug(f"Не удалось записать команду в историю обучения: {e}")
         return result
 
     def _handle_destructive_request(self, text: str, text_lower: str):
@@ -697,12 +751,30 @@ class JarvisBrain:
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
 
+        # === Обучение (LearningManager) ===
+        if any(w in text_lower for w in [
+            "статус обучения", "чему ты научился", "что ты умеешь изучать",
+            "научись команде", "запомни команду", "запомни фразу", "алиас",
+            "создай алиас", "анализ паттернов", "мои паттерны",
+        ]):
+            return self._handle_learning_command(text)
+
+        # === AI Game / Desktop Agent (следит за экраном, управляет мышью/клавиатурой) ===
+        if any(phrase in text_lower for phrase in [
+            "играй", "сыграй", "поиграй", "агент:", "игровой агент", "гейм агент",
+            "game agent", "управляй игрой", "управляй компьютером по",
+            "следи за экраном и", "пройди игру", "останови игр",
+            "останови ии-агент", "стоп ии-агент", "стоп игр", "хватит играть",
+            "статус игры", "статус игрового агента", "статус ии-агента",
+        ]):
+            return self._handle_game_agent_command(text)
+
         # === Mouse Control (проверяем до agent keywords, т.к. "размер экрана" может пересекаться) ===
         if any(word in text_lower for word in ["курсор", "мышь", "клик", "прокрут", "scroll", "кликни", "кликай", "размер экрана", "разрешение"]):
             return self._handle_mouse_command(text_lower)
 
         # === Screen Analyzer (проверяем до agent keywords, т.к. "анализ экрана" пересекается с "анализ") ===
-        if any(word in text_lower for word in ["скриншот", "снимок экрана", "анализ экрана", "распознай текст", "найди текст", "прочти текст", "что на экране", "цвет пикселя"]):
+        if any(word in text_lower for word in ["скриншот", "снимок экрана", "анализ экрана", "распознай текст", "найди текст", "прочти текст", "что на экране", "цвет пикселя", "опиши экран", "что ты видишь", "вижн", "vision", "нейросеть"]):
             return self._handle_screen_command(text_lower)
 
         # Проверка ключевых слов для делегирования агентам
@@ -903,6 +975,63 @@ class JarvisBrain:
 
         return {"status": "ok", "message": "Команда не распознана", "text": text}
 
+    def _handle_learning_command(self, text: str) -> Dict:
+        """Команды обучения: статус, научить фразе, алиас, паттерны."""
+        import re as _re
+
+        if not getattr(self, "learning_manager", None):
+            return {"status": "error", "message": "Менеджер обучения недоступен"}
+        lm = self.learning_manager
+        low = text.lower().strip()
+
+        if any(w in low for w in ["статус обучения", "чему ты научился"]):
+            return {"status": "ok", "message": "Статус обучения", "details": lm.get_learning_status()}
+
+        if "анализ паттернов" in low or "мои паттерны" in low:
+            suggestions = lm.analyze_patterns()
+            return {"status": "ok", "message": f"Найдено паттернов: {len(suggestions)}", "suggestions": suggestions}
+
+        # «создай алиас <алиас> = <команда>» / «запомни фразу <текст> как <категория>»
+        m = _re.search(r"(?:алиас|создай алиас)\s+(.+?)\s*(?:=|->|это|как)\s+(.+)", text, _re.IGNORECASE)
+        if m:
+            return lm.create_alias(m.group(1).strip(), m.group(2).strip())
+
+        m = _re.search(r"(?:научись команде|запомни команду|запомни фразу)\s+(.+?)\s*(?:=|->|это|как)\s+(.+)", text, _re.IGNORECASE)
+        if m:
+            return lm.learn_new_command(m.group(1).strip(), m.group(2).strip())
+
+        return {
+            "status": "ok",
+            "message": "Скажите: «научись команде <фраза> = <категория>», «создай алиас <алиас> = <команда>», «статус обучения» или «анализ паттернов»",
+        }
+
+    def _handle_game_agent_command(self, text: str) -> Dict:
+        """Команды AI-агента (игры/управление ПК по экрану)."""
+        if not self.game_agent:
+            return {"status": "error", "message": "AI-агент недоступен"}
+
+        import re
+        text_lower = text.lower().strip()
+        # Управление запущенным агентом
+        if any(w in text_lower for w in ["останови ии-агент", "останови игру", "хватит играть",
+                                         "стоп ии-агент", "прекрати играть", "стоп игра",
+                                         "останови агента"]):
+            return self.game_agent.stop()
+        if any(w in text_lower for w in ["статус игры", "статус игрового агента",
+                                         "статус ии-агента", "агент статус"]):
+            return self.game_agent.get_status()
+
+        # Снять задачу: «играй в ...», «сыграй в ...», «агент: ...»
+        task = re.sub(
+            r"^(?:jarvis[,\s]+)?(?:пожалуйста[,\s]+)?"
+            r"(?:играй|сыграй|поиграй|поиграй в|управляй игрой|гейм агент|game agent|агент:?)\s*",
+            "", text_lower, flags=re.IGNORECASE,
+        ).strip(" :,-")
+        if not task:
+            task = text_lower
+        result = self.game_agent.run_task(task)
+        return result
+
     def _handle_mouse_command(self, text: str) -> Dict:
         """Обработка команд управления мышкой."""
         if not self.mouse_control:
@@ -947,6 +1076,13 @@ class JarvisBrain:
 
     def _handle_screen_command(self, text: str) -> Dict:
         """Обработка команд анализа экрана."""
+        # AI Vision: описание экрана нейросетью
+        if any(w in text for w in ["опиши экран", "что ты видишь", "витьён", "vision", "нейросеть"]):
+            if not getattr(self, "vision", None):
+                return {"status": "error", "message": "Модуль Vision недоступен"}
+            description = self.vision.describe_screen()
+            return {"status": "ok", "message": description, "vision": True}
+
         if not self.screen_analyzer:
             return {"status": "error", "message": "Модуль анализа экрана недоступен"}
 
@@ -958,9 +1094,15 @@ class JarvisBrain:
         if any(w in text for w in ["скриншот", "снимок экрана", "сделай скриншот"]):
             return self.screen_analyzer.capture_full_screen()
 
-        # Распознать текст
+        # Распознать текст (OCR, при недоступности — Vision AI)
         if any(w in text for w in ["распознай текст", "прочти текст", "текст на экране"]):
-            return self.screen_analyzer.read_screen_text()
+            result = self.screen_analyzer.read_screen_text()
+            if result.get("status") == "ok":
+                return result
+            vision = getattr(self, "vision", None)
+            if vision:
+                return {"status": "ok", "message": vision.read_text(), "vision": True}
+            return result
 
         # Найти текст
         if "найди текст" in text or "найти текст" in text:

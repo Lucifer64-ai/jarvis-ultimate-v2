@@ -19,7 +19,8 @@
       "temperature": 0.7,
       "max_tokens": 512,
       "auto_download": false
-    }
+    },
+    "vision_model": "gpt-4o-mini"
   },
   "tts": {
     "primary_engine": "piper",
@@ -176,5 +177,41 @@
     "level": "INFO",
     "file": "jarvis.log",
     "max_size_mb": 10
+  },
+  "game_agent": {
+    "enabled": true,
+    "require_confirmation": true,
+    "max_steps": 10,
+    "step_delay": 1.0,
+    "max_seconds": 120,
+    "vision_model": "gpt-4o-mini",
+    "allowed_keys": [
+      "up",
+      "down",
+      "left",
+      "right",
+      "enter",
+      "space",
+      "esc",
+      "tab",
+      "w",
+      "a",
+      "s",
+      "d",
+      "e",
+      "f",
+      "q",
+      "r",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+    ]
+  },
+  "learning": {
+    "enabled": true,
+    "auto_analyze_patterns": true,
+    "min_confidence": 0.7
   }
 }
