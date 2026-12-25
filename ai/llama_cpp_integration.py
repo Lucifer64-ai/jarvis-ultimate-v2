@@ -27,6 +27,7 @@ class LlamaCppIntegration:
         self.model_path = llama_config.get("model_path", "") or ""
         self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
         self.max_ram_gb = llama_config.get("max_ram_gb")
+        self.cpu_only = bool(llama_config.get("cpu_only", False))
         self.n_ctx = int(llama_config.get("n_ctx", 4096))
         self._n_threads_cfg = llama_config.get("n_threads", None)
         self._n_gpu_layers_cfg = llama_config.get("n_gpu_layers", 0)
@@ -89,7 +90,10 @@ class LlamaCppIntegration:
         vram = hp.detect_vram_gb().get("vram_gb") or 0.0
         cpu = hp.detect_cpu_cores()
 
-        if self.n_gpu_layers in ("auto", None) or self._n_gpu_layers_cfg == "auto":
+        if self.cpu_only:
+            # Видеокарта остаётся полностью свободной: 0 слоёв на GPU
+            self.n_gpu_layers = 0
+        elif self.n_gpu_layers in ("auto", None) or self._n_gpu_layers_cfg == "auto":
             self.n_gpu_layers = hp.estimate_layers_for_model(model_path, vram)
         else:
             try:
@@ -266,6 +270,7 @@ class LlamaCppIntegration:
             "model_dir": str(self.model_dir),
             "n_ctx": self.n_ctx,
             "n_gpu_layers": self.n_gpu_layers,
+            "cpu_only": self.cpu_only,
             "n_threads": self.n_threads,
             "last_tokens_per_sec": self.last_tokens_per_sec,
             "last_load_seconds": self.last_load_seconds,

@@ -181,6 +181,18 @@ class HardwareProfileTests(unittest.TestCase):
         finally:
             hp.detect_vram_gb, hp.detect_ram_gb = old_vram, old_ram
 
+    def test_cpu_only_keeps_gpu_free(self):
+        from ai import hardware_profile as hp
+        old_vram, old_ram = hp.detect_vram_gb, hp.detect_ram_gb
+        try:
+            hp.detect_vram_gb = lambda: {"gpu_name": "RTX 4060", "vram_gb": 8.0, "vendor": "nvidia"}
+            hp.detect_ram_gb = lambda: 64.0
+            rec = hp.recommend(ram_budget_gb=20, cpu_only=True)
+            self.assertEqual(rec["settings"]["n_gpu_layers"], 0)
+            self.assertEqual(rec["recommended_model"], "qwen2.5-14b")
+        finally:
+            hp.detect_vram_gb, hp.detect_ram_gb = old_vram, old_ram
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -202,6 +202,7 @@ class LLMRouter:
             "llama_cpp_installed": self.llama_cpp.llama_installed if self.llama_cpp else False,
             "llama_cpp_model": self.llama_cpp.model_name if (self.llama_cpp and self.llama_cpp.model_name) else None,
             "llama_cpp_gpu_layers": getattr(self.llama_cpp, "n_gpu_layers", None) if self.llama_cpp else None,
+            "llama_cpp_cpu_only": getattr(self.llama_cpp, "cpu_only", False) if self.llama_cpp else False,
             "llama_cpp_threads": getattr(self.llama_cpp, "n_threads", None) if self.llama_cpp else None,
             "llama_cpp_tokens_per_sec": getattr(self.llama_cpp, "last_tokens_per_sec", None) if self.llama_cpp else None,
         }

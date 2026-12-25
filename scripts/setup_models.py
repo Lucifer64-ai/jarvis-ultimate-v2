@@ -258,8 +258,10 @@ def setup_llm(model_key: str = None):
         try:
             import json
             cfg = json.load(open("config.json", encoding="utf-8")) if Path("config.json").exists() else {}
-            budget = (cfg.get("ai", {}).get("llama_cpp", {}) or {}).get("max_ram_gb")
-            rec = hp.recommend(ram_budget_gb=budget)
+            llama_cfg = (cfg.get("ai", {}).get("llama_cpp", {}) or {})
+            budget = llama_cfg.get("max_ram_gb")
+            cpu_only = bool(llama_cfg.get("cpu_only", False))
+            rec = hp.recommend(ram_budget_gb=budget, cpu_only=cpu_only)
             chosen = rec["recommended_model"]
             print(f"🖥️  Профиль: {rec['profile']}")
             print(f"💡 Рекомендация: {rec['note']} | {rec['settings']}")

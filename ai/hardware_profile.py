@@ -128,18 +128,23 @@ MODEL_LAYERS = {
 }
 
 
-def recommend(model_key: Optional[str] = None, ram_budget_gb: Optional[float] = None) -> Dict:
+def recommend(model_key: Optional[str] = None, ram_budget_gb: Optional[float] = None,
+              cpu_only: bool = False) -> Dict:
     """Рекомендация конфигурации под железо (модель, n_gpu_layers, n_ctx, потоки).
 
     ram_budget_gb — сколько оперативной памяти готово отдать под модель
     (по умолчанию — вся доступная). Модель выбирается так, чтобы её файл
     занимал не более ~70% бюджета (остальное на КВ-кэш/систему).
+    cpu_only=True — не использовать VRAM вообще (0 слоёв на GPU, GPU свободен).
     """
     p = get_profile()
     vram = p["gpu"].get("vram_gb") or 0.0
     ram = p["ram_gb"]
     budget = ram_budget_gb if (ram_budget_gb and ram_budget_gb > 0) else ram
     threads = p["recommended_threads"]
+    if cpu_only:
+        # На CPU даём больше потоков (P-ядра + часть E-ядер)
+        threads = max(2, min(p["cpu_logical"], max(4, p["cpu_logical"] - 2)))
 
     if model_key and model_key in MODEL_CATALOG:
         best = model_key
@@ -156,8 +161,10 @@ def recommend(model_key: Optional[str] = None, ram_budget_gb: Optional[float] = 
     model_gb = MODEL_CATALOG[best]["size_gb"]
     layers = MODEL_LAYERS.get(best, 40)
     # Резерв VRAM на KV-кэш/оверхед
-    avail = max(0.0, vram - 1.5)
-    if avail >= model_gb:
+    avail = 0.0 if cpu_only else max(0.0, vram - 1.5)
+    if cpu_only:
+        n_gpu_layers = 0
+    elif avail >= model_gb:
         n_gpu_layers = -1  # все слои на GPU
     elif avail > 0 and vram > 0:
         ratio = avail / model_gb

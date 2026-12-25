@@ -1003,7 +1003,9 @@ class JarvisBrain:
         threads = status.get("llama_cpp_threads")
         tps = status.get("llama_cpp_tokens_per_sec")
         extras = []
-        if layers is not None:
+        if status.get("llama_cpp_cpu_only"):
+            extras.append("режим CPU (видеокарта свободна)")
+        elif layers is not None:
             extras.append(f"слоёв на GPU: {layers}")
         if threads:
             extras.append(f"потоков: {threads}")
