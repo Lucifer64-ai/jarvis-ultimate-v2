@@ -40,6 +40,8 @@ logs/
 # Models
 models/*.pkl
 models/*.joblib
+models/tts/*.onnx
+models/tts/*.onnx.json
 
 # Data
 data/

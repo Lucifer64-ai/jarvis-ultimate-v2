@@ -174,6 +174,59 @@ def setup_wake_word():
     return True
 
 
+def download_piper_voice(voice_name: str, models_dir: Path) -> bool:
+    """Скачать голос Piper с HuggingFace (onnx + onnx.json)."""
+    parts = voice_name.split("-")
+    if len(parts) < 3:
+        print(f"⚠️ Неверное имя голоса: {voice_name}")
+        return False
+    lang_code, voice, quality = parts[0], parts[1], "-".join(parts[2:])
+    lang_family = lang_code.split("_")[0].lower()
+    base = (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+        f"{lang_family}/{lang_code}/{voice}/{quality}/"
+    )
+    models_dir.mkdir(parents=True, exist_ok=True)
+    ok = True
+    for ext in (".onnx", ".onnx.json"):
+        url = f"{base}{voice_name}{ext}?download=true"
+        dest = models_dir / f"{voice_name}{ext}"
+        if dest.exists() and dest.stat().st_size > 0:
+            print(f"✅ Уже есть: {dest.name}")
+            continue
+        if not download_file(url, str(dest), f"{voice_name}{ext}"):
+            ok = False
+    return ok
+
+
+def setup_tts():
+    """Загрузка голосов Piper TTS (британский мужской + русский мужской)."""
+    print("\n" + "=" * 60)
+    print("🔊 НАСТРОЙКА PIPER TTS (ГОЛОС J.A.R.V.I.S.)")
+    print("=" * 60)
+
+    try:
+        import piper  # noqa: F401
+        print("✅ piper-tts уже установлен")
+    except ImportError:
+        print("⚠️  piper-tts не установлен (pip install piper-tts)")
+        print("   Голос можно будет воспроизвести через CLI, если он установлен отдельно")
+
+    models_dir = Path("models/tts")
+    # en_GB-alan-medium — британский мужской голос, ближе всего к манере Джарвиса
+    # ru_RU-dmitri-medium — русский мужской голос для ответов на русском
+    voices = ["en_GB-alan-medium", "ru_RU-dmitri-medium"]
+    results = []
+    for v in voices:
+        results.append(download_piper_voice(v, models_dir))
+
+    if any(results):
+        print(f"\n✅ Голоса Piper сохранены в {models_dir}")
+        return True
+    print("\n⚠️  Не удалось скачать голоса Piper (нет сети?)")
+    return False
+
+
 def setup_microphone():
     """Проверка микрофона."""
     print("\n" + "=" * 60)
@@ -237,7 +290,10 @@ def main():
     # 3. Wake Word
     results["wake_word"] = setup_wake_word()
 
-    # 4. Микрофон
+    # 4. Piper TTS голоса (J.A.R.V.I.S.)
+    results["tts"] = setup_tts()
+
+    # 5. Микрофон
     results["microphone"] = setup_microphone()
 
     # Итоги

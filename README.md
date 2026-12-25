@@ -15,6 +15,10 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 ### 🎤 Голосовое управление
 - **Wake Word Detection** — активация по голосовой команде "Привет, Джарвис"
 - **Streaming TTS** — потоковый синтез речи с началом воспроизведения до завершения генерации
+- **Голос J.A.R.V.I.S. (оффлайн)** — Piper TTS с британским мужским голосом (`en_GB-alan-medium`)
+  и русским мужским (`ru_RU-dmitri-medium`); голос выбирается по `voice.language`.
+  Модели скачиваются командой `python scripts/setup_models.py` (или `python -m piper.download_voices en_GB-alan-medium --download-dir models/tts`).
+  Сообщения озвучиваются асинхронно в фоне, не блокируя окно и команды.
 - **Поддержка OpenAI Whisper** — точное распознавание речи
 
 ### 🌐 Автоматизация

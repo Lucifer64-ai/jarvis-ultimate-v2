@@ -313,6 +313,8 @@ def main():
                         result = brain.process_command(text)
                         msg = result.get("message", "") if isinstance(result, dict) else str(result)
                         print(f"JARVIS: {msg}")
+                        if hasattr(brain, "speak"):
+                            brain.speak(msg)
                     except Exception as e:
                         print(f"Ошибка выполнения команды: {e}")
                 brain.stop()
@@ -336,6 +338,8 @@ def main():
                     result = brain.process_command(text)
                     msg = result.get("message", "") if isinstance(result, dict) else str(result)
                     print(f"JARVIS: {msg}")
+                    if hasattr(brain, "speak"):
+                        brain.speak(msg)
                 except Exception as e:
                     print(f"Ошибка выполнения команды: {e}")
             brain.stop()

@@ -615,6 +615,8 @@ class MainWindow(QMainWindow):
                 response = result.get('message', str(result)) if isinstance(result, dict) else str(result)
                 self.command_panel.add_command("", response)
                 self.set_status("ГОТОВ")
+                if hasattr(self.brain, "speak"):
+                    self.brain.speak(response)
             except Exception as e:
                 self.command_panel.add_command("", f"Ошибка: {e}")
                 self.set_status("ОШИБКА")

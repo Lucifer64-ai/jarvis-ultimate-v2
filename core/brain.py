@@ -398,8 +398,22 @@ class JarvisBrain:
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
         self.logger.info(f"Команда распознана: {text} -> {result}")
-        if self.voice_speaker and result.get("message"):
-            self.voice_speaker.speak(result.get("message"))
+        if isinstance(result, dict) and result.get("message"):
+            self.speak(result.get("message"))
+
+    def speak(self, text: str):
+        """Озвучить ответ J.A.R.V.I.S. (если голос включён в конфиге)."""
+        if not text:
+            return
+        if not self.config.get("voice.enabled", True):
+            return
+        speaker = getattr(self, "voice_speaker", None)
+        if speaker is None:
+            return
+        try:
+            speaker.speak(str(text))
+        except Exception as e:
+            self.logger.debug(f"Озвучка недоступна: {e}")
 
     def execute_action(self, action: str) -> Dict:
         """Выполнение действия по имени (для CommandProcessor)."""

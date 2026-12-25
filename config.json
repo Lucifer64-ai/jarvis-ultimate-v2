@@ -29,10 +29,11 @@
       "model_path": "",
       "model_dir": "models/tts",
       "sample_rate": 16000,
-      "length_scale": 1.0,
-      "noise_scale": 0.667,
-      "noise_w": 0.8,
-      "sentence_silence": 0.0
+      "length_scale": 1.06,
+      "noise_scale": 0.55,
+      "noise_w": 0.75,
+      "sentence_silence": 0.22,
+      "volume": 1.0
     }
   },
   "vector_memory": {
@@ -121,7 +122,14 @@
       "type": "local",
       "enabled": true,
       "folder_path": "data/documents",
-      "supported_extensions": [".txt", ".md", ".pdf", ".docx", ".json", ".csv"],
+      "supported_extensions": [
+        ".txt",
+        ".md",
+        ".pdf",
+        ".docx",
+        ".json",
+        ".csv"
+      ],
       "recursive": true
     },
     "google_drive": {

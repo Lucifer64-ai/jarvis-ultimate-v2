@@ -36,6 +36,18 @@ _add_data('../plugins', 'plugins')
 _add_data('../hardware', 'hardware')
 _add_data('../data', 'data')
 _add_data('../assets', 'assets')
+_add_data('../models', 'models')
+
+# Данные пакета piper-tts (espeak-ng-data) для оффлайн-синтеза речи
+try:
+    from PyInstaller.utils.hooks import collect_data_files
+    for _pkg in ('piper_tts',):
+        try:
+            datas.extend(collect_data_files(_pkg))
+        except Exception:
+            pass
+except Exception:
+    pass
 
 # Иконка — создаем если нет
 icon_path = os.path.join(assets_dir, 'jarvis.ico')
@@ -66,6 +78,10 @@ a = Analysis(
         'speech_recognition',
         'pyttsx3.drivers',
         'pyttsx3.drivers.sapi5',
+        'piper',
+        'piper_tts',
+        'piper_tts.__main__',
+        'onnxruntime',
         # System monitoring
         'psutil',
         'cpuinfo',
