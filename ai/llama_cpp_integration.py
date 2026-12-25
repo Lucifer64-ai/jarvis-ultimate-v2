@@ -1,28 +1,36 @@
 """
 JARVIS llama.cpp Integration
 Локальная LLM через llama-cpp-python (GGUF модели, полностью оффлайн).
+Не требует API ключей и интернета.
 """
 
-import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
+JARVIS_SYSTEM_PROMPT = (
+    "Ты — J.A.R.V.I.S. (Just A Rather Very Intelligent System), персональный "
+    "ИИ-ассистент в духе Джарвиса. Обращайся к пользователю «Сэр». Говори "
+    "спокойно, вежливо, кратко, с лёгкой британской сдержанностью и сухим "
+    "юмором. Отвечай на русском языке. Ты именно Джарвис, а не Тони Старк."
+)
+
 
 class LlamaCppIntegration:
-    """Локальная LLM на базе llama-cpp-python (GGUF)."""
+    """Локальная LLM на базе llama-cpp-python (GGUF), оффлайн."""
 
     def __init__(self, brain):
         self.brain = brain
         self.logger = brain.logger
 
-        ai_config = brain.config.get("ai", {})
-        llama_config = ai_config.get("llama_cpp", {})
-        self.model_path = llama_config.get("model_path", "")
-        self.n_ctx = llama_config.get("n_ctx", 4096)
+        ai_config = brain.config.get("ai", {}) or {}
+        llama_config = ai_config.get("llama_cpp", {}) or {}
+        self.model_path = llama_config.get("model_path", "") or ""
+        self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
+        self.n_ctx = int(llama_config.get("n_ctx", 4096))
         self.n_threads = llama_config.get("n_threads", None)
-        self.n_gpu_layers = llama_config.get("n_gpu_layers", 0)
-        self.temperature = llama_config.get("temperature", 0.7)
-        self.max_tokens = llama_config.get("max_tokens", 512)
+        self.n_gpu_layers = int(llama_config.get("n_gpu_layers", 0))
+        self.temperature = float(llama_config.get("temperature", 0.7))
+        self.max_tokens = int(llama_config.get("max_tokens", 512))
 
         self.llama_installed = False
         self.is_available = False
@@ -42,16 +50,35 @@ class LlamaCppIntegration:
         except ImportError:
             self.llama_installed = False
             self.logger.warning(
-                "llama-cpp-python не установлен. pip install llama-cpp-python"
+                "llama-cpp-python не установлен. Установите: pip install llama-cpp-python"
             )
             return
 
-        if self.model_path and Path(self.model_path).exists():
+        path = self._resolve_model()
+        if path:
+            self.model_path = str(path)
             self._load_model(self.model_path)
+        else:
+            self.logger.info(
+                "Локальная LLM: GGUF модель не найдена в %s (python scripts/setup_models.py)",
+                self.model_dir,
+            )
+
+    def _resolve_model(self) -> Optional[Path]:
+        if self.model_path:
+            p = Path(self.model_path)
+            if p.exists():
+                return p
+        if self.model_dir.exists():
+            files = sorted(self.model_dir.glob("*.gguf"))
+            if files:
+                return files[0]
+        return None
 
     def _load_model(self, model_path: str) -> bool:
         try:
             from llama_cpp import Llama
+
             self.model = Llama(
                 model_path=model_path,
                 n_ctx=self.n_ctx,
@@ -78,27 +105,33 @@ class LlamaCppIntegration:
     def is_ready(self) -> bool:
         return self.is_available and self.model is not None
 
+    def _messages(self, message: str, context: str = "") -> List[Dict]:
+        messages: List[Dict] = [{"role": "system", "content": JARVIS_SYSTEM_PROMPT}]
+        if context:
+            messages.append({"role": "system", "content": f"Контекст: {context}"})
+        for m in self.conversation_history[-10:]:
+            if m.get("role") in ("user", "assistant"):
+                messages.append({"role": m["role"], "content": m.get("content", "")})
+        messages.append({"role": "user", "content": message})
+        return messages
+
     def chat(self, message: str, context: str = "") -> Dict:
         if not self.is_ready():
             return {
                 "status": "error",
-                "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге.",
+                "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге "
+                           "или запустите: python scripts/setup_models.py",
             }
         try:
             self.conversation_history.append({"role": "user", "content": message})
             if len(self.conversation_history) > self.max_history:
                 self.conversation_history = self.conversation_history[-self.max_history:]
 
-            prompt = self._build_prompt(message, context)
-            response = self.model(
-                prompt,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "\n\n"],
-                echo=False,
-            )
-            assistant_message = response.get("choices", [{}])[0].get("text", "").strip()
-            self.conversation_history.append({"role": "assistant", "content": assistant_message})
+            assistant_message = self._generate(message, context)
+            if assistant_message:
+                self.conversation_history.append(
+                    {"role": "assistant", "content": assistant_message}
+                )
             return {
                 "status": "ok",
                 "message": assistant_message,
@@ -109,21 +142,67 @@ class LlamaCppIntegration:
             self.logger.error(f"Ошибка llama.cpp: {e}")
             return {"status": "error", "message": str(e)}
 
+    def _generate(self, message: str, context: str = "") -> str:
+        messages = self._messages(message, context)
+        # Предпочитаем chat-template модели (Qwen ChatML, Llama и т.д.)
+        create_chat = getattr(self.model, "create_chat_completion", None)
+        if callable(create_chat):
+            try:
+                response = create_chat(
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                )
+                text = (response.get("choices", [{}])[0]
+                        .get("message", {}).get("content", "") or "").strip()
+                if text:
+                    return text
+            except Exception as e:
+                self.logger.debug(f"chat template не сработал, fallback: {e}")
+
+        prompt = self._build_prompt(message, context)
+        response = self.model(
+            prompt,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+            stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "USER:", "ASSISTANT:"],
+            echo=False,
+        )
+        return response.get("choices", [{}])[0].get("text", "").strip()
+
+    def complete_json(self, instruction: str, max_tokens: int = 256) -> Optional[str]:
+        """Генерация JSON-ответа по инструкции (для AI-агента), локально."""
+        if not self.is_ready():
+            return None
+        try:
+            messages = [
+                {"role": "system", "content": "Ты — ИИ-агент J.A.R.V.I.S. Отвечай ТОЛЬКО корректным JSON без пояснений."},
+                {"role": "user", "content": instruction},
+            ]
+            create_chat = getattr(self.model, "create_chat_completion", None)
+            if callable(create_chat):
+                response = create_chat(messages=messages, temperature=0.1, max_tokens=max_tokens)
+                return (response.get("choices", [{}])[0]
+                        .get("message", {}).get("content", "") or "").strip()
+            prompt = f"{messages[0]['content']}\n\n{instruction}\nJSON:"
+            response = self.model(prompt, temperature=0.1, max_tokens=max_tokens, echo=False)
+            return response.get("choices", [{}])[0].get("text", "").strip()
+        except Exception as e:
+            self.logger.debug(f"llama.cpp JSON: {e}")
+            return None
+
     def _build_prompt(self, message: str, context: str = "") -> str:
-        system_prompt = "Ты - JARVIS, продвинутый ИИ-ассистент. Отвечай на русском, вежливо и по существу."
         history = "\n".join(
             f"{m['role'].upper()}: {m['content']}"
             for m in self.conversation_history[-10:]
         )
-        return f"""{system_prompt}
-
-ИСТОРИЯ:
-{history}
-
-КОНТЕКСТ: {context if context else "Общий"}
-
-ПОЛЬЗОВАТЕЛЬ: {message}
-JARVIS:"""
+        return (
+            f"{JARVIS_SYSTEM_PROMPT}\n\n"
+            f"ИСТОРИЯ:\n{history}\n\n"
+            f"КОНТЕКСТ: {context if context else 'Общий'}\n\n"
+            f"ПОЛЬЗОВАТЕЛЬ: {message}\n"
+            f"JARVIS:"
+        )
 
     def clear_history(self) -> Dict:
         self.conversation_history = []
@@ -136,6 +215,7 @@ JARVIS:"""
             "available": self.is_available,
             "model": self.model_name,
             "model_path": self.model_path,
+            "model_dir": str(self.model_dir),
         }
 
 

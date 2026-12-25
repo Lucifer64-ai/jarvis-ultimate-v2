@@ -65,6 +65,84 @@ class GameAgentTests(unittest.TestCase):
         self.assertEqual(len(agent.history), 1)
 
 
+class OfflineRouterTests(unittest.TestCase):
+    def _make_router(self, llama_ready=True, openai_key=False):
+        from ai.llm_router import LLMRouter
+
+        router = LLMRouter.__new__(LLMRouter)
+        router.logger = Mock()
+        router.mode = "auto"
+        router.current_provider = None
+        router._network_cached = False
+        router._network_cache_time = 0
+        router._network_cache_ttl = 30
+        router.openai = Mock() if openai_key else None
+        router.ollama = None
+        router.llama_cpp = Mock()
+        router.llama_cpp.is_ready.return_value = llama_ready
+        router.llama_cpp.chat.return_value = {"status": "ok", "message": "local answer", "source": "local"}
+        return router
+
+    def test_local_llama_preferred_without_any_key(self):
+        router = self._make_router(llama_ready=True, openai_key=False)
+        result = router.chat("привет")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(router.current_provider, "llama_cpp")
+        router.llama_cpp.chat.assert_called_once()
+
+    def test_local_works_without_network(self):
+        router = self._make_router(llama_ready=True)
+        router._check_network = Mock(return_value=False)
+        result = router.chat("привет")
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["source"], "local")
+
+    def test_no_model_returns_helpful_message(self):
+        router = self._make_router(llama_ready=False, openai_key=False)
+        result = router.chat("привет")
+        self.assertEqual(result["status"], "error")
+        self.assertIn("setup_models", result["message"])
+
+
+class GameAgentOfflineTests(unittest.TestCase):
+    def setUp(self):
+        self.brain = JarvisBrain.__new__(JarvisBrain)
+        self.brain.logger = Mock()
+        self.brain.llm_router = None
+        self.brain.llama_cpp = None
+        cfg = Mock()
+        cfg.get.return_value = {"enabled": True, "allowed_keys": ["enter", "esc"]}
+        cfg.get_env.return_value = None
+        self.brain.config = cfg
+        from ai.game_agent import GameAgent
+
+        self.agent = GameAgent(self.brain)
+
+    def test_heuristic_coordinates_without_ai(self):
+        decision = self.agent._heuristic_decide("нажми 500 300", None)
+        self.assertEqual(decision["action"], "click")
+        self.assertEqual((decision["x"], decision["y"]), (500, 300))
+
+    def test_heuristic_key_without_ai(self):
+        decision = self.agent._heuristic_decide("нажми enter", None)
+        self.assertEqual(decision["action"], "key")
+        self.assertEqual(decision["key"], "enter")
+
+    def test_local_llm_decision_uses_ocr_elements(self):
+        import json
+        from types import SimpleNamespace
+        llm = Mock()
+        llm.is_ready.return_value = True
+        llm.complete_json.return_value = json.dumps({"action": "click", "element": 1})
+        self.brain.llm_router = SimpleNamespace(llama_cpp=llm)
+        self.agent._ocr_elements = Mock(return_value=[
+            {"text": "Играть", "x": 400, "y": 300, "width": 80, "height": 30, "confidence": 0.9}
+        ])
+        decision = self.agent.decide("нажми на кнопку Играть", None, 1)
+        self.assertEqual(decision["action"], "click")
+        self.assertEqual((decision["x"], decision["y"]), (400, 300))
+
+
 class VisionAndLearningWiringTests(unittest.TestCase):
     def test_vision_without_key_returns_message(self):
         from ai.vision import VisionModule

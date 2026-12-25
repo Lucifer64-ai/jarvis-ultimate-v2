@@ -14,7 +14,8 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 - **AI Game / Desktop Agent** — ИИ-агент следит за экраном и управляет мышью/клавиатурой
   (цикл «скриншот → решение LLM vision → действие pyautogui»). Команды: «играй в <задачу>»,
   «статус игры», «останови игру»; по умолчанию требует подтверждения («подтвердить»/«отмена»).
-  Требуется vision-модель (`OPENAI_API_KEY`, `ai.vision_model`, по умолчанию `gpt-4o-mini`).
+  Работает **полностью офлайн**: локальная GGUF-модель (llama.cpp) + OCR-элементы экрана;
+  облачный vision — опционально, только если задан `OPENAI_API_KEY`.
 - **Обучение команд** — «научись команде <фраза> = <категория>», «создай алиас <алиас> = <команда>»,
   «статус обучения», «анализ паттернов» (AdaptiveMLEngine, PatternRecognizer, UserProfile)
 
@@ -49,7 +50,8 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 ### Требования
 - Python 3.10+
 - Windows 10/11 (основная платформа)
-- OpenAI API ключ
+- API-ключи **не требуются**: ИИ (llama.cpp GGUF), голос (Piper) и агент работают офлайн.
+  `OPENAI_API_KEY` нужен только если вы сознательно хотите облачный fallback.
 
 ### Быстрая установка
 
@@ -69,9 +71,11 @@ pip install -r requirements.txt
 # Установка Playwright для автоматизации браузера
 playwright install chromium
 
-# Настройка переменных окружения
+# Скачивание офлайн-моделей: голос Piper, локальная LLM (GGUF), OCR/wake-word
+python scripts/setup_models.py
+
+# Настройка переменных окружения (опционально, только для облачных функций)
 cp .env.example .env
-# Отредактируйте .env и добавьте ваш OpenAI API ключ
 ```
 
 ### Запуск
@@ -124,7 +128,9 @@ python main.py
 ## ⚙️ Конфигурация
 
 Основные настройки в `config.json`:
-- `ai.provider` — провайдер AI (openai, ollama)
+- `ai.provider` — `local` (по умолчанию, офлайн через llama.cpp), `ollama`, `openai`
+- `ai.llama_cpp.model_path` — путь к GGUF-модели (по умолчанию `models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf`)
+- `game_agent.enabled/require_confirmation/max_steps` — настройки ИИ-агента
 - `ai.model` — модель (gpt-4, llama3.2, etc.)
 - `voice.enabled` — включить голос
 - `voice.language` — язык (ru-RU, en-US)

@@ -751,6 +751,13 @@ class JarvisBrain:
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
 
+        # === Локальный ИИ: статус/режим ===
+        if any(w in text_lower for w in [
+            "какой ии", "статус ии", "локальная модель", "какие модели ии",
+            "режим ии", "переключи ии",
+        ]):
+            return self._handle_ai_status_command(text_lower)
+
         # === Обучение (LearningManager) ===
         if any(w in text_lower for w in [
             "статус обучения", "чему ты научился", "что ты умеешь изучать",
@@ -975,6 +982,30 @@ class JarvisBrain:
 
         return {"status": "ok", "message": "Команда не распознана", "text": text}
 
+    def _handle_ai_status_command(self, text: str) -> Dict:
+        """Статус локального ИИ и переключение режима LLM."""
+        router = getattr(self, "llm_router", None)
+        if router is None:
+            return {"status": "error", "message": "LLM-роутер недоступен"}
+        if "переключи" in text or "режим ии" in text:
+            if "лок" in text:
+                return router.set_mode("local")
+            if "ollama" in text:
+                return router.set_mode("ollama")
+            if "openai" in text:
+                return router.set_mode("openai")
+            if "авто" in text or "auto" in text:
+                return router.set_mode("auto")
+        status = router.get_status()
+        llama = status.get("llama_cpp_available")
+        model = status.get("llama_cpp_model") or "не загружена"
+        msg = (
+            f"Локальный ИИ: {'готов' if llama else 'не загружен'}, модель: {model}. "
+            f"Режим: {status.get('mode')}. "
+            "Скажите «переключи ии на локальную/ollama/openai/авто» для смены режима."
+        )
+        return {"status": "ok", "message": msg, "details": status}
+
     def _handle_learning_command(self, text: str) -> Dict:
         """Команды обучения: статус, научить фразе, алиас, паттерны."""
         import re as _re
@@ -1076,12 +1107,20 @@ class JarvisBrain:
 
     def _handle_screen_command(self, text: str) -> Dict:
         """Обработка команд анализа экрана."""
-        # AI Vision: описание экрана нейросетью
+        # AI Vision: описание экрана (облако — только если есть ключ; иначе локально OCR)
         if any(w in text for w in ["опиши экран", "что ты видишь", "витьён", "vision", "нейросеть"]):
-            if not getattr(self, "vision", None):
-                return {"status": "error", "message": "Модуль Vision недоступен"}
-            description = self.vision.describe_screen()
-            return {"status": "ok", "message": description, "vision": True}
+            vision = getattr(self, "vision", None)
+            if vision and getattr(vision, "api_key", ""):
+                description = vision.describe_screen()
+                return {"status": "ok", "message": description, "vision": True}
+            if self.screen_analyzer:
+                local = self.screen_analyzer.analyze_screen()
+                return {
+                    "status": "ok",
+                    "message": f"Локальный анализ экрана: {local.get('message', '')}\n{local.get('text', '')}".strip(),
+                    "results": local,
+                }
+            return {"status": "error", "message": "Vision недоступен (нет ключа и локального анализатора)"}
 
         if not self.screen_analyzer:
             return {"status": "error", "message": "Модуль анализа экрана недоступен"}

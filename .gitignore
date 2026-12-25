@@ -52,3 +52,4 @@ plugins/
 mobile-app/node_modules/
 mobile-app/.expo/
 mobile-app/dist/
+models/llm/*.gguf

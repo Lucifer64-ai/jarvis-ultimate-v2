@@ -82,6 +82,8 @@ a = Analysis(
         'piper_tts',
         'piper_tts.__main__',
         'onnxruntime',
+        'llama_cpp',
+        'llama_cpp.llama_chat_format',
         # System monitoring
         'psutil',
         'cpuinfo',

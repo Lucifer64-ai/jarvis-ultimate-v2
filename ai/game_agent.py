@@ -172,11 +172,127 @@ class GameAgent:
 
     # ---------------------------------------------------------------- decide
     def decide(self, task: str, image: Image.Image, step: int) -> Dict[str, Any]:
-        """Получить решение от LLM (vision). Фолбэк — простое действие."""
-        llm_decision = self._vision_decide(task, image, step)
-        if llm_decision:
-            return self._sanitize(llm_decision)
-        return {"action": "wait", "seconds": 1, "reason": "Нет доступной vision-модели"}
+        """Решение: локальный ИИ (OCR + локальная LLM) → vision (если ключ) → эвристика."""
+        # 1) Полностью локальный путь: экранный текст (OCR) + локальная LLM
+        local_decision = self._local_decide(task, image, step)
+        if local_decision:
+            return self._sanitize(local_decision)
+        # 2) Опционально облачный vision, только если пользователь задал ключ
+        cloud_decision = self._vision_decide(task, image, step)
+        if cloud_decision:
+            return self._sanitize(cloud_decision)
+        # 3) Простая эвристика для команд вида «нажми на <текст>»
+        heuristic = self._heuristic_decide(task, image)
+        if heuristic:
+            return self._sanitize(heuristic)
+        return {"action": "wait", "seconds": 1, "reason": "Нет локальной модели/ключа"}
+
+    # ------------------------------------------------------------ local path
+    def _get_local_llm(self):
+        router = getattr(self.brain, "llm_router", None)
+        if router is not None and getattr(router, "llama_cpp", None) is not None:
+            return router.llama_cpp
+        # прямой доступ через brain.llama_cpp (если есть)
+        llm = getattr(self.brain, "llama_cpp", None)
+        return llm
+
+    def _ocr_elements(self, image: Image.Image) -> List[Dict[str, Any]]:
+        """Распознать текст на скриншоте и вернуть элементы с координатами."""
+        try:
+            import pytesseract
+            data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT, lang="rus+eng")
+            out = []
+            n = len(data.get("text", []))
+            for i in range(n):
+                text = (data["text"][i] or "").strip()
+                if not text:
+                    continue
+                try:
+                    conf = float(data["conf"][i]) / 100.0
+                except Exception:
+                    conf = 0.0
+                if conf < 0.3:
+                    continue
+                x, y = data["left"][i], data["top"][i]
+                w, h = data["width"][i], data["height"][i]
+                out.append({"text": text, "x": x + w // 2, "y": y + h // 2,
+                            "width": w, "height": h, "confidence": round(conf, 2)})
+            return out
+        except Exception:
+            return []
+
+    def _local_decide(self, task: str, image: Image.Image, step: int) -> Optional[Dict]:
+        llm = self._get_local_llm()
+        if llm is None or not getattr(llm, "is_ready", lambda: False)():
+            return None
+        elements = self._ocr_elements(image)
+        elements_text = "\n".join(
+            f'{i+1}) "{e["text"]}" @ ({e["x"]},{e["y"]})' for i, e in enumerate(elements[:80])
+        ) or "(текст на экране не распознан)"
+        instruction = (
+            f"Задача: {task}. Шаг {step}.\n"
+            "Элементы на экране (номер, текст, центр в пикселях):\n"
+            f"{elements_text}\n\n"
+            "Выбери ОДНО следующее действие и верни ТОЛЬКО JSON без пояснений.\n"
+            "Доступные действия:\n"
+            '{"action":"click","x":0,"y":0}\n'
+            '{"action":"double_click","x":0,"y":0}\n'
+            '{"action":"key","key":"enter"}\n'
+            '{"action":"hotkey","keys":["ctrl","c"]}\n'
+            '{"action":"type","text":"..."}\n'
+            '{"action":"scroll","clicks":-3}\n'
+            '{"action":"wait","seconds":1}\n'
+            '{"action":"done","reason":"..."}\n'
+            "Используй координаты из списка. Если задача выполнена — done."
+        )
+        raw = None
+        try:
+            complete_json = getattr(llm, "complete_json", None)
+            if callable(complete_json):
+                raw = complete_json(instruction, max_tokens=200)
+        except Exception as e:
+            self.logger.debug(f"Локальное решение недоступно: {e}")
+        if not raw:
+            return None
+        try:
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if not m:
+                return None
+            decision = json.loads(m.group(0))
+            # Если модель вернула номер элемента вместо координат — подставим
+            if "element" in decision and elements:
+                idx = int(decision["element"]) - 1
+                if 0 <= idx < len(elements):
+                    decision.setdefault("x", elements[idx]["x"])
+                    decision.setdefault("y", elements[idx]["y"])
+            return decision if isinstance(decision, dict) else None
+        except Exception:
+            return None
+
+    def _heuristic_decide(self, task: str, image: Image.Image) -> Optional[Dict]:
+        """Без ИИ: прямые команды (координаты, клавиши, текст) и «нажми на <текст>» через OCR."""
+        low = task.lower().strip()
+        # «нажми 500 300» / «клик 500 300» / «нажми на (500, 300)»
+        m = re.search(r"(?:нажми|кликни|click|move|переведи)\s+(?:на\s+|в\s+)?\(?(\d{1,5})\s*[;, ]\s*(\d{1,5})\)?", low)
+        if m:
+            x, y = int(m.group(1)), int(m.group(2))
+            action = "move" if ("move" in low or "переведи" in low) else "click"
+            return {"action": action, "x": x, "y": y, "reason": "прямые координаты"}
+        # «нажми enter» / «нажми клавишу esc»
+        m = re.search(r"нажми(?:\s+клавишу)?\s+([a-z0-9]+)\b", low)
+        if m and m.group(1) in self.allowed_keys:
+            return {"action": "key", "key": m.group(1), "reason": "клавиша из задачи"}
+        # «нажми на <текст>» → OCR
+        m = re.search(r"(?:нажми|кликни|click)\s+(?:на\s+)?[\"«']?(.+?)[\"»']?$", low)
+        if not m:
+            return None
+        target = m.group(1).strip()
+        if not target:
+            return None
+        for e in self._ocr_elements(image):
+            if target in e["text"].lower():
+                return {"action": "click", "x": e["x"], "y": e["y"], "reason": f"найден текст {e['text']!r}"}
+        return None
 
     def _vision_decide(self, task: str, image: Image.Image, step: int) -> Optional[Dict]:
         cfg = self.brain.config

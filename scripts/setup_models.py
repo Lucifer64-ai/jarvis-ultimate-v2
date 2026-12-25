@@ -227,6 +227,40 @@ def setup_tts():
     return False
 
 
+def setup_llm():
+    """Загрузка локальной GGUF-модели (офлайн-ИИ для чата и агента)."""
+    print("\n" + "=" * 60)
+    print("🧠 НАСТРОЙКА ЛОКАЛЬНОЙ LLM (llama.cpp, офлайн)")
+    print("=" * 60)
+
+    try:
+        import llama_cpp  # noqa: F401
+        print("✅ llama-cpp-python уже установлен")
+    except ImportError:
+        print("⚠️  llama-cpp-python не установлен")
+        print("   Windows: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu")
+        print("   Linux/macOS: pip install llama-cpp-python")
+
+    models_dir = Path("models/llm")
+    models_dir.mkdir(parents=True, exist_ok=True)
+    model_name = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
+    target = models_dir / model_name
+
+    if target.exists() and target.stat().st_size > 100_000_000:
+        print(f"✅ Локальная LLM уже есть: {target}")
+        return True
+
+    url = (
+        "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/"
+        f"resolve/main/{model_name}"
+    )
+    ok = download_file(url, str(target), f"{model_name} (~490 MB)")
+    if ok:
+        print(f"\n✅ Локальная LLM сохранена: {target}")
+        print("   Укажите её в config.json → ai.llama_cpp.model_path")
+    return ok
+
+
 def setup_microphone():
     """Проверка микрофона."""
     print("\n" + "=" * 60)
@@ -293,7 +327,10 @@ def main():
     # 4. Piper TTS голоса (J.A.R.V.I.S.)
     results["tts"] = setup_tts()
 
-    # 5. Микрофон
+    # 5. Локальная LLM (офлайн-ИИ)
+    results["llm"] = setup_llm()
+
+    # 6. Микрофон
     results["microphone"] = setup_microphone()
 
     # Итоги
