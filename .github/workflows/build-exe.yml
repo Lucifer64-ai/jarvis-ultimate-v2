@@ -156,20 +156,14 @@ jobs:
 
             ### 📦 Downloads
             - **JARVIS.exe** — Portable executable (in JARVIS-EXE artifact)
-            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer (online, downloads components)
-            - **JARVIS_internal.zip** — Offline components (~300 MB, for air-gapped installs)
+            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer (offline, все компоненты внутри)
+            - **JARVIS_internal.zip** — Дополнительный архив компонентов
 
             ### 🔧 Installation
-            **Online (recommended):**
             1. Run `JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe` (requires Administrator)
-            2. Installer downloads `_internal` components automatically
+            2. Installer ставит все компоненты офлайн
             3. Configure `.env` in installation folder with your API keys
             4. Launch from Start Menu or Desktop shortcut
-
-            **Offline:**
-            1. Download both installer and `JARVIS_internal.zip`
-            2. Place `JARVIS_internal.zip` next to installer
-            3. Run installer — it will use local zip
 
             ### 🎯 Features
             - Full system control (volume, brightness, processes, power, network)

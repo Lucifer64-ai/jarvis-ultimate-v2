@@ -57,6 +57,11 @@ mkdir "package"
 REM Copy all files from dist\JARVIS to package
 xcopy /E /I /Y "..\dist\JARVIS\*" "package\"
 
+REM Copy root-level config/doc files required by installer
+for %%f in (config.json .env.example README.md) do (
+    if exist "..\%%f" copy /Y "..\%%f" "package\%%f" >nul
+)
+
 REM Ensure required directories exist
 for %%d in (data logs plugins models backups) do (
     if not exist "package\%%d" mkdir "package\%%d"

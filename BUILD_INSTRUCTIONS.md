@@ -87,8 +87,12 @@ Creates installer from existing `dist\JARVIS` folder
 - Hidden imports for all dependencies
 
 ### Installer (Inno Setup)
-- All files from `dist\JARVIS\`
+- Offline self-contained setup: includes `JARVIS.exe`, `_internal\` (PyInstaller runtime), `config.json`, `.env.example`, `README.md`
+- Does not download anything at install time
 - Creates directories: `data`, `logs`, `plugins`, `models`, `backups`
+- Start Menu shortcuts + installer icon from `assets\jarvis.ico`
+- Preserves existing `config.json` on reinstall (`onlyifdoesntexist`)
+- Installed app runs without Python on the machine
 - Start Menu shortcuts
 - Optional Desktop shortcut
 - Optional Quick Launch shortcut (Windows 7 and below)

@@ -18,25 +18,41 @@ except ImportError:  # python-dotenv не установлен — работа�
 
 
 def _project_root() -> Path:
-    """Каталог проекта (для PyInstaller — каталог exe, иначе корень репозитория)."""
+    """Корень проекта (в PyInstaller — каталог exe или _MEIPASS)."""
     if getattr(sys, "frozen", False):
-        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "config.json").exists():
+            return exe_dir
+        return Path(getattr(sys, "_MEIPASS", exe_dir))
     return Path(__file__).resolve().parent.parent
 
 
 def _resolve_config_path(config_file: str) -> Path:
-    """Найти config.json: явный путь -> корень проекта -> CWD -> code/JSON."""
+    """Найти config.json: явный путь -> корень проекта -> CWD -> code/JSON.
+
+    Для frozen-сборки: сначала конфиг рядом с exe (его можно править после
+    установки и он не read-only), затем бандл _MEIPASS.
+    """
     candidate = Path(config_file)
     if candidate.is_absolute():
         return candidate
+    fallbacks = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        fallbacks.append(exe_dir / config_file)
+        fallbacks.append(Path(getattr(sys, "_MEIPASS", exe_dir)) / config_file)
     root = _project_root()
-    for fallback in (
+    fallbacks.extend([
         root / config_file,
         candidate,
         root / "code" / "JSON" / candidate.name,
-    ):
+    ])
+    for fallback in fallbacks:
         if fallback.exists():
             return fallback
+    # Наилучший путь для новых файлов: рядом с exe в frozen-режиме
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / config_file
     return candidate
 
 
