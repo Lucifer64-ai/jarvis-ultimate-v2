@@ -171,9 +171,11 @@ class SystemControlModule:
 
     # ==================== УПРАВЛЕНИЕ ОКНАМИ ====================
 
-    def list_windows(self) -> List[Dict]:
+    def list_windows(self) -> Dict:
         """Список всех видимых окон."""
         windows = []
+        if not WIN32_AVAILABLE:
+            return {"status": "error", "message": "win32 недоступен"}
         if WIN32_AVAILABLE:
             def callback(hwnd, results):
                 if win32gui.IsWindowVisible(hwnd):
@@ -196,7 +198,7 @@ class SystemControlModule:
                             "height": rect[3] - rect[1]
                         })
             win32gui.EnumWindows(callback, windows)
-        return windows
+        return {"status": "ok", "count": len(windows), "windows": windows}
 
     def minimize_all(self) -> Dict:
         """Свернуть все окна (Win+D)."""
@@ -1112,10 +1114,12 @@ class SystemControlModule:
         except Exception as e:
             return {"status": "error", "message": str(e)}
 
-    def registry_write(self, hive: str, path: str, name: str, value: Any, reg_type: int = win32con.REG_SZ) -> Dict:
+    def registry_write(self, hive: str, path: str, name: str, value: Any, reg_type: Optional[int] = None) -> Dict:
         """Запись в реестр."""
         if not WIN32_AVAILABLE:
             return {"status": "error", "message": "win32 недоступен"}
+        if reg_type is None:
+            reg_type = win32con.REG_SZ
         try:
             hive_map = {
                 "HKCU": win32con.HKEY_CURRENT_USER,

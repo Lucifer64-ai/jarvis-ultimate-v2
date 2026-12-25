@@ -595,6 +595,14 @@ class JarvisBrain:
             self.hud.set_status("PROCESSING")
             self.hud.set_voice_active(True)
 
+        result = self._process_command_inner(text, text_lower)
+        if self.hud:
+            self.hud.set_status("IDLE")
+            self.hud.set_voice_active(False)
+        return result
+
+    def _process_command_inner(self, text: str, text_lower: str) -> Dict:
+        """Внутренняя обработка команды (без обновления статуса HUD)."""
         # Сначала пробуем CommandProcessor (с ML)
         if self.command_processor:
             result = self.command_processor.process(text)
@@ -657,7 +665,7 @@ class JarvisBrain:
             }
 
         # System Monitor — метрики системы
-        if any(word in text_lower for word in ["статус системы", "метрики системы", "загрузка процессора", "оперативная память", "температура процессора", "бататарея", "батарея", "процессы системы"]):
+        if any(word in text_lower for word in ["статус системы", "метрики системы", "загрузка процессора", "оперативная память", "температура процессора", "батарея", "процессы системы"]):
             if not self.system_monitor:
                 return {"status": "error", "message": "Мониторинг системы недоступен"}
             if "процессы" in text_lower:
@@ -770,21 +778,8 @@ class JarvisBrain:
                 "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
             }
 
-        sysctrl_result = self._handle_system_control_commands(text_lower)
-        if sysctrl_result is not None:
-            return sysctrl_result
-
-        if any(word in text_lower for word in ["запусти", "открой"]):
-            if self.app_launcher:
-                return self.app_launcher.launch(text_lower)
-            return {"status": "error", "message": "Модуль запуска приложений недоступен"}
-
-        if any(word in text_lower for word in ["убери", "очисти"]):
-            if self.clean_desktop:
-                return self.clean_desktop.enable_clean_mode()
-            return {"status": "error", "message": "Модуль очистки рабочего стола недоступен"}
-
         # === Редактор переменных окружения (.env.example) ===
+        # Проверяется до "открой ...", иначе "открой env" уходит в app_launcher.
         if any(word in text_lower for word in ["env", "environment", "переменные окружения", "открой env", "редактор env"]):
             env_file = Path(".env.example")
             if not env_file.exists():
@@ -815,6 +810,20 @@ class JarvisBrain:
                 "message": f"Открыт редактор {env_file.name}. Внесите изменения и нажмите Сохранить.",
                 "env_file": str(env_file.resolve())
             }
+
+        sysctrl_result = self._handle_system_control_commands(text_lower)
+        if sysctrl_result is not None:
+            return sysctrl_result
+
+        if any(word in text_lower for word in ["запусти", "открой"]):
+            if self.app_launcher:
+                return self.app_launcher.launch(text_lower)
+            return {"status": "error", "message": "Модуль запуска приложений недоступен"}
+
+        if any(word in text_lower for word in ["убери", "очисти"]):
+            if self.clean_desktop:
+                return self.clean_desktop.enable_clean_mode()
+            return {"status": "error", "message": "Модуль очистки рабочего стола недоступен"}
 
         # Автоматическая передача нераспознанных команд в ChatGPT
         if self.llm_router:
@@ -962,9 +971,9 @@ class JarvisBrain:
             (["сверни все окна", "сверни все", "покажи рабочий стол"], "minimize_all", {}),
 
             # Автозапуск
-            (["автозапуск включи", "добавь в автозапуск"], "autostart_enable", {}),
             (["автозапуск выключи", "убери из автозапуска"], "autostart_disable", {}),
             (["статус автозапуска", "автозапуск статус"], "autostart_status", {}),
+            (["автозапуск включи", "добавь в автозапуск"], "autostart_enable", {}),
 
             # Скриншот
             (["скриншот", "снимок экрана", "сделай скриншот"], "screenshot", {}),
@@ -1006,6 +1015,7 @@ class JarvisBrain:
     def _handle_kill_process(self, text: str) -> Dict:
         """Обработка убийства процесса."""
         import re
+        proc_name = ""
         for kw in ["убеди процесс", "закрой процесс", "уничтожь процесс"]:
             if kw in text:
                 proc_name = text.replace(kw, "").strip()
