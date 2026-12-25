@@ -12,14 +12,15 @@
       "auto_download": true
     },
     "llama_cpp": {
-      "model_path": "models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-      "n_ctx": 4096,
-      "n_threads": null,
-      "n_gpu_layers": 0,
+      "model_path": "models/llm/qwen2.5-14b-instruct-q4_k_m.gguf",
+      "n_ctx": 8192,
+      "n_threads": "auto",
+      "n_gpu_layers": "auto",
       "temperature": 0.7,
       "max_tokens": 512,
       "auto_download": true,
-      "model_dir": "models/llm"
+      "model_dir": "models/llm",
+      "max_ram_gb": 20
     },
     "vision_model": "gpt-4o-mini"
   },

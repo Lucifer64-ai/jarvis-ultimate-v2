@@ -129,7 +129,10 @@ python main.py
 
 Основные настройки в `config.json`:
 - `ai.provider` — `local` (по умолчанию, офлайн через llama.cpp), `ollama`, `openai`
-- `ai.llama_cpp.model_path` — путь к GGUF-модели (по умолчанию `models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf`)
+- `ai.llama_cpp.model_path` — путь к GGUF-модели; при `n_gpu_layers: "auto"` и
+  `n_threads: "auto"` слои GPU/потоки подбираются под железо (`ai/hardware_profile.py`)
+- `ai.llama_cpp.max_ram_gb` — бюджет RAM под модель; `python scripts/setup_models.py --llm qwen2.5-14b`
+  (для RTX 4060 8 ГБ + 20 ГБ RAM рекомендуется `qwen2.5-14b`: ~34 слоя на GPU, остальное CPU)
 - `game_agent.enabled/require_confirmation/max_steps` — настройки ИИ-агента
 - `ai.model` — модель (gpt-4, llama3.2, etc.)
 - `voice.enabled` — включить голос

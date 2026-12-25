@@ -210,6 +210,7 @@ a = Analysis(
         'ai',
         'ai.vision',
         'ai.game_agent',
+        'ai.hardware_profile',
         'ai.pixel_eyes',
         'ai.wake_word',
         'ai.browser_automation',

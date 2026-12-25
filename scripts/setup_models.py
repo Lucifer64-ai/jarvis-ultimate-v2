@@ -227,8 +227,12 @@ def setup_tts():
     return False
 
 
-def setup_llm():
-    """Загрузка локальной GGUF-модели (офлайн-ИИ для чата и агента)."""
+def setup_llm(model_key: str = None):
+    """Загрузка локальной GGUF-модели (офлайн-ИИ для чата и агента).
+
+    Модель подбирается по железу (ai/hardware_profile.py) или указывается
+    вручную: python scripts/setup_models.py --llm qwen2.5-14b
+    """
     print("\n" + "=" * 60)
     print("🧠 НАСТРОЙКА ЛОКАЛЬНОЙ LLM (llama.cpp, офлайн)")
     print("=" * 60)
@@ -238,26 +242,70 @@ def setup_llm():
         print("✅ llama-cpp-python уже установлен")
     except ImportError:
         print("⚠️  llama-cpp-python не установлен")
-        print("   Windows: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu")
-        print("   Linux/macOS: pip install llama-cpp-python")
+        print("   RTX 4060 и др. NVIDIA: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121")
+        print("   Только CPU: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu")
+
+    try:
+        from ai import hardware_profile as hp
+    except Exception:
+        hp = None
 
     models_dir = Path("models/llm")
     models_dir.mkdir(parents=True, exist_ok=True)
-    model_name = "qwen2.5-0.5b-instruct-q4_k_m.gguf"
-    target = models_dir / model_name
 
+    chosen = model_key
+    if not chosen and hp is not None:
+        try:
+            import json
+            cfg = json.load(open("config.json", encoding="utf-8")) if Path("config.json").exists() else {}
+            budget = (cfg.get("ai", {}).get("llama_cpp", {}) or {}).get("max_ram_gb")
+            rec = hp.recommend(ram_budget_gb=budget)
+            chosen = rec["recommended_model"]
+            print(f"🖥️  Профиль: {rec['profile']}")
+            print(f"💡 Рекомендация: {rec['note']} | {rec['settings']}")
+        except Exception as e:
+            print(f"⚠️  Не удалось подобрать модель по железу: {e}")
+
+    if chosen and hp is not None and chosen in hp.MODEL_CATALOG:
+        info = hp.MODEL_CATALOG[chosen]
+    elif hp is not None:
+        # ручное имя файла/ключ
+        if chosen:
+            for key, info in hp.MODEL_CATALOG.items():
+                if key == chosen or info["file"] == chosen:
+                    chosen = key
+                    break
+        if not chosen or chosen not in hp.MODEL_CATALOG:
+            chosen = "qwen2.5-7b" if hp.detect_ram_gb() >= 12 else "qwen2.5-0.5b"
+        info = hp.MODEL_CATALOG[chosen]
+    else:
+        chosen = "qwen2.5-0.5b"
+        info = {
+            "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "size_gb": 0.49,
+        }
+
+    target = models_dir / info["file"]
     if target.exists() and target.stat().st_size > 100_000_000:
         print(f"✅ Локальная LLM уже есть: {target}")
         return True
 
-    url = (
-        "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/"
-        f"resolve/main/{model_name}"
-    )
-    ok = download_file(url, str(target), f"{model_name} (~490 MB)")
+    print(f"📦 Модель: {chosen} ({info['size_gb']} ГБ) -> {target}")
+    ok = download_file(info["url"], str(target), f"{info['file']} (~{info['size_gb']} ГБ)")
     if ok:
         print(f"\n✅ Локальная LLM сохранена: {target}")
-        print("   Укажите её в config.json → ai.llama_cpp.model_path")
+        # Обновляем config.json, если путь другой
+        try:
+            import json
+            cfg_path = Path("config.json")
+            if cfg_path.exists():
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                cfg.setdefault("ai", {}).setdefault("llama_cpp", {})["model_path"] = str(target).replace("\\", "/")
+                cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+                print("   config.json → ai.llama_cpp.model_path обновлён")
+        except Exception:
+            pass
     return ok
 
 
@@ -309,6 +357,13 @@ def setup_microphone():
 
 def main():
     """Основная функция настройки."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="JARVIS setup models")
+    parser.add_argument("--llm", default=None,
+                        help="Модель LLM: qwen2.5-0.5b | 1.5b | 7b | 14b | 32b")
+    args = parser.parse_args()
+
     print("\n" + "=" * 60)
     print("🤖 JARVIS - НАСТРОЙКА МОДЕЛЕЙ И МИКРОФОНА")
     print("=" * 60)
@@ -328,7 +383,7 @@ def main():
     results["tts"] = setup_tts()
 
     # 5. Локальная LLM (офлайн-ИИ)
-    results["llm"] = setup_llm()
+    results["llm"] = setup_llm(args.llm)
 
     # 6. Микрофон
     results["microphone"] = setup_microphone()

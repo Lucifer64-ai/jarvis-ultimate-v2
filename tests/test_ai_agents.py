@@ -162,5 +162,25 @@ class VisionAndLearningWiringTests(unittest.TestCase):
         self.assertEqual(res["status"], "error")
 
 
+class HardwareProfileTests(unittest.TestCase):
+    def test_rtx4060_with_20gb_budget_recommends_14b(self):
+        from ai import hardware_profile as hp
+        old_vram, old_ram = hp.detect_vram_gb, hp.detect_ram_gb
+        try:
+            hp.detect_vram_gb = lambda: {"gpu_name": "RTX 4060", "vram_gb": 8.0, "vendor": "nvidia"}
+            hp.detect_ram_gb = lambda: 64.0
+            rec = hp.recommend(ram_budget_gb=20)
+            self.assertEqual(rec["recommended_model"], "qwen2.5-14b")
+            layers = rec["settings"]["n_gpu_layers"]
+            self.assertIsInstance(layers, int)
+            self.assertGreater(layers, 0)
+            self.assertLess(layers, hp.MODEL_LAYERS["qwen2.5-14b"])
+
+            rec7 = hp.recommend("qwen2.5-7b", ram_budget_gb=20)
+            self.assertEqual(rec7["settings"]["n_gpu_layers"], -1)
+        finally:
+            hp.detect_vram_gb, hp.detect_ram_gb = old_vram, old_ram
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -26,9 +26,12 @@ class LlamaCppIntegration:
         llama_config = ai_config.get("llama_cpp", {}) or {}
         self.model_path = llama_config.get("model_path", "") or ""
         self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
+        self.max_ram_gb = llama_config.get("max_ram_gb")
         self.n_ctx = int(llama_config.get("n_ctx", 4096))
-        self.n_threads = llama_config.get("n_threads", None)
-        self.n_gpu_layers = int(llama_config.get("n_gpu_layers", 0))
+        self._n_threads_cfg = llama_config.get("n_threads", None)
+        self._n_gpu_layers_cfg = llama_config.get("n_gpu_layers", 0)
+        self.n_threads = self._n_threads_cfg
+        self.n_gpu_layers = 0
         self.temperature = float(llama_config.get("temperature", 0.7))
         self.max_tokens = int(llama_config.get("max_tokens", 512))
 
@@ -36,6 +39,8 @@ class LlamaCppIntegration:
         self.is_available = False
         self.model = None
         self.model_name = None
+        self.last_tokens_per_sec = None
+        self.last_load_seconds = None
 
         self.conversation_history: List[Dict] = []
         self.max_history = 20
@@ -75,10 +80,41 @@ class LlamaCppIntegration:
                 return files[0]
         return None
 
+    def _autotune(self, model_path: str):
+        """Подобрать потоки/слои GPU/контекст под железо, если не задано вручную."""
+        try:
+            from ai import hardware_profile as hp
+        except Exception:
+            return
+        vram = hp.detect_vram_gb().get("vram_gb") or 0.0
+        cpu = hp.detect_cpu_cores()
+
+        if self.n_gpu_layers in ("auto", None) or self._n_gpu_layers_cfg == "auto":
+            self.n_gpu_layers = hp.estimate_layers_for_model(model_path, vram)
+        else:
+            try:
+                self.n_gpu_layers = int(self._n_gpu_layers_cfg)
+            except Exception:
+                self.n_gpu_layers = 0
+        if self.n_threads in (None, "", "auto") or self._n_threads_cfg in (None, "auto"):
+            self.n_threads = cpu["recommended_threads"]
+        else:
+            try:
+                self.n_threads = int(self._n_threads_cfg)
+            except Exception:
+                self.n_threads = cpu["recommended_threads"]
+
     def _load_model(self, model_path: str) -> bool:
+        import time
         try:
             from llama_cpp import Llama
 
+            self._autotune(model_path)
+            self.logger.info(
+                "llama.cpp: загрузка %s (n_ctx=%s, n_gpu_layers=%s, n_threads=%s)",
+                Path(model_path).name, self.n_ctx, self.n_gpu_layers, self.n_threads,
+            )
+            t0 = time.monotonic()
             self.model = Llama(
                 model_path=model_path,
                 n_ctx=self.n_ctx,
@@ -86,6 +122,7 @@ class LlamaCppIntegration:
                 n_threads=self.n_threads,
                 verbose=False,
             )
+            self.last_load_seconds = round(time.monotonic() - t0, 2)
             self.model_name = Path(model_path).name
             self.is_available = True
             self.logger.info(f"llama.cpp модель загружена: {self.model_name}")
@@ -143,7 +180,12 @@ class LlamaCppIntegration:
             return {"status": "error", "message": str(e)}
 
     def _generate(self, message: str, context: str = "") -> str:
+        import time
+
+        t0 = time.monotonic()
         messages = self._messages(message, context)
+        text = ""
+        usage = None
         # Предпочитаем chat-template модели (Qwen ChatML, Llama и т.д.)
         create_chat = getattr(self.model, "create_chat_completion", None)
         if callable(create_chat):
@@ -155,20 +197,26 @@ class LlamaCppIntegration:
                 )
                 text = (response.get("choices", [{}])[0]
                         .get("message", {}).get("content", "") or "").strip()
-                if text:
-                    return text
+                usage = response.get("usage")
             except Exception as e:
                 self.logger.debug(f"chat template не сработал, fallback: {e}")
 
-        prompt = self._build_prompt(message, context)
-        response = self.model(
-            prompt,
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
-            stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "USER:", "ASSISTANT:"],
-            echo=False,
-        )
-        return response.get("choices", [{}])[0].get("text", "").strip()
+        if not text:
+            prompt = self._build_prompt(message, context)
+            response = self.model(
+                prompt,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "USER:", "ASSISTANT:"],
+                echo=False,
+            )
+            text = response.get("choices", [{}])[0].get("text", "").strip()
+            usage = response.get("usage")
+
+        elapsed = max(0.001, time.monotonic() - t0)
+        tokens = (usage or {}).get("completion_tokens") or max(1, len(text) // 4)
+        self.last_tokens_per_sec = round(tokens / elapsed, 1)
+        return text
 
     def complete_json(self, instruction: str, max_tokens: int = 256) -> Optional[str]:
         """Генерация JSON-ответа по инструкции (для AI-агента), локально."""
@@ -216,6 +264,11 @@ class LlamaCppIntegration:
             "model": self.model_name,
             "model_path": self.model_path,
             "model_dir": str(self.model_dir),
+            "n_ctx": self.n_ctx,
+            "n_gpu_layers": self.n_gpu_layers,
+            "n_threads": self.n_threads,
+            "last_tokens_per_sec": self.last_tokens_per_sec,
+            "last_load_seconds": self.last_load_seconds,
         }
 
 

@@ -999,8 +999,19 @@ class JarvisBrain:
         status = router.get_status()
         llama = status.get("llama_cpp_available")
         model = status.get("llama_cpp_model") or "не загружена"
+        layers = status.get("llama_cpp_gpu_layers")
+        threads = status.get("llama_cpp_threads")
+        tps = status.get("llama_cpp_tokens_per_sec")
+        extras = []
+        if layers is not None:
+            extras.append(f"слоёв на GPU: {layers}")
+        if threads:
+            extras.append(f"потоков: {threads}")
+        if tps:
+            extras.append(f"скорость: {tps} ток/с")
+        extra = (", " + ", ".join(extras)) if extras else ""
         msg = (
-            f"Локальный ИИ: {'готов' if llama else 'не загружен'}, модель: {model}. "
+            f"Локальный ИИ: {'готов' if llama else 'не загружен'}, модель: {model}{extra}. "
             f"Режим: {status.get('mode')}. "
             "Скажите «переключи ии на локальную/ollama/openai/авто» для смены режима."
         )
