@@ -35,7 +35,10 @@ class FileOrganizer:
         self.watch_downloads = config.get("watch_downloads", True)
         self.auto_organize = config.get("auto_organize", False)  # Авто-сортировка без подтверждения
         self.downloads_folder = Path.home() / "Downloads"
-        self.custom_folder = Path(config.get("target_folder", str(self.downloads_folder)))
+        # Пустой target_folder в конфиге не должен трактоваться как текущая папка
+        # (иначе «организуй файлы» разложит по папкам весь рабочий каталог).
+        target_folder = (config.get("target_folder") or "").strip()
+        self.custom_folder = Path(target_folder).expanduser() if target_folder else self.downloads_folder
 
         # Состояние наблюдения
         self.observer: Optional[threading.Thread] = None
@@ -81,6 +84,13 @@ class FileOrganizer:
         target = Path(folder_path) if folder_path else self.custom_folder
         if not target.exists() or not target.is_dir():
             return {"status": "error", "message": f"Папка не найдена: {target}"}
+        # Защита от случайной организации корня проекта/домашней/корневой папки
+        resolved = target.resolve()
+        if resolved in (Path.cwd().resolve(), Path.home().resolve(), Path(resolved.anchor)):
+            return {
+                "status": "error",
+                "message": f"Отказ: опасно организовывать папку {resolved}. Укажите целевую папку.",
+            }
 
         moved = 0
         errors = 0

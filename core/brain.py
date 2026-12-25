@@ -318,6 +318,36 @@ class JarvisBrain:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модуля System Control: {e}")
             self.system_control = None
+
+        # Desktop Control (громкость, сворачивание окон, горячие клавиши)
+        try:
+            from modules.desktop_control import DesktopControlModule
+            self.desktop_control = DesktopControlModule(self)
+            self.logger.info("Модуль Desktop Control загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля Desktop Control: {e}")
+            self.desktop_control = None
+
+        # System Module (питание/блокировка через голосовые команды)
+        try:
+            from modules.system import SystemModule
+            self.system_module = SystemModule(self)
+            self.logger.info("Модуль System загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля System: {e}")
+            self.system_module = None
+
+        # Реестр модулей для voice/commands.py и статуса
+        self.modules = {
+            "system": self.system_module,
+            "desktop_control": self.desktop_control,
+            "network": self.network_manager,
+            "process": self.process_manager,
+            "app_launcher": self.app_launcher,
+            "clean_desktop": self.clean_desktop,
+            "smart_home": self.smart_home,
+        }
+
     def _init_voice(self):
         """Инициализация голосовых модулей."""
         # Voice Speaker (синтез речи)
@@ -376,17 +406,26 @@ class JarvisBrain:
 
         # Маршрутизация к модулям
         if module_name == "system":
-            if self.windows_integration:
-                method = getattr(self.windows_integration, method_name, None)
-                if method:
-                    return method()
+            for candidate in (
+                getattr(self, "system_control", None),
+                getattr(self, "system_module", None),
+                getattr(self, "windows_integration", None),
+            ):
+                if candidate:
+                    method = getattr(candidate, method_name, None)
+                    if callable(method):
+                        return method()
             return {"status": "error", "message": "Модуль system недоступен"}
 
         elif module_name == "desktop":
-            if self.clean_desktop:
-                method = getattr(self.clean_desktop, method_name, None)
-                if method:
-                    return method()
+            for candidate in (
+                getattr(self, "desktop_control", None),
+                self.clean_desktop,
+            ):
+                if candidate:
+                    method = getattr(candidate, method_name, None)
+                    if callable(method):
+                        return method()
             return {"status": "error", "message": "Модуль desktop недоступен"}
 
         elif module_name == "voice":
@@ -601,8 +640,32 @@ class JarvisBrain:
             self.hud.set_voice_active(False)
         return result
 
+    def _handle_destructive_request(self, text: str, text_lower: str):
+        """Если команда опасная — вернуть запрос подтверждения, иначе None."""
+        destructive_phrases = (
+            "выключи компьютер", "выключи пк", "заверши работу",
+            "перезагрузи компьютер", "перезагрузи пк", "рестарт",
+            "спящий режим", "гибернация", "выход из системы",
+            "убеди процесс", "закрой процесс", "уничтожь процесс",
+            "удали файл",
+        )
+        if any(phrase in text_lower for phrase in destructive_phrases):
+            self.pending_destructive_action = text_lower
+            self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
+            return {
+                "status": "confirmation_required",
+                "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
+            }
+        return None
+
     def _process_command_inner(self, text: str, text_lower: str) -> Dict:
         """Внутренняя обработка команды (без обновления статуса HUD)."""
+        # Опасные действия требуют подтверждения ДО любых обработчиков
+        # (CommandProcessor тоже умеет вызывать system.shutdown).
+        confirmation = self._handle_destructive_request(text, text_lower)
+        if confirmation is not None:
+            return confirmation
+
         # Сначала пробуем CommandProcessor (с ML)
         if self.command_processor:
             result = self.command_processor.process(text)
@@ -760,23 +823,6 @@ class JarvisBrain:
                 self.holographic_hud.stop()
                 return {"status": "ok", "message": "HUD скрыт"}
             return {"status": "ok", "message": "HUD запущен в фоновом режиме"}
-
-        # === System Control (полное управление компьютером) ===
-        # Делегируем в system_control модуль через execute_action для единообразия
-        destructive_phrases = (
-            "выключи компьютер", "выключи пк", "заверши работу",
-            "перезагрузи компьютер", "перезагрузи пк", "рестарт",
-            "спящий режим", "гибернация", "выход из системы",
-            "убеди процесс", "закрой процесс", "уничтожь процесс",
-            "удали файл",
-        )
-        if any(phrase in text_lower for phrase in destructive_phrases):
-            self.pending_destructive_action = text_lower
-            self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
-            return {
-                "status": "confirmation_required",
-                "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
-            }
 
         # === Редактор переменных окружения (.env.example) ===
         # Проверяется до "открой ...", иначе "открой env" уходит в app_launcher.

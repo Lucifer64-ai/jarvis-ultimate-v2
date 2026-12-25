@@ -4,10 +4,17 @@ JARVIS Ultimate - Запуск с HUD интерфейсом
 
 import sys
 import os
-from PyQt5.QtWidgets import QApplication
+from pathlib import Path
 
-# Добавляем текущую директорию в путь
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from PyQt5.QtWidgets import QApplication
+except ImportError:  # HUD недоступен без PyQt5
+    QApplication = None
+
+# Добавляем корень проекта в путь (запуск из code/PY)
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from core.brain import JarvisBrain
 from hud.jarvis_hud import JarvisHUD

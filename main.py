@@ -28,6 +28,19 @@ except ImportError:
     _QR_AVAILABLE = False
 
 
+def _openai_api_key(brain) -> str:
+    """Ключ OpenAI: .env (Config.openai_api_key) -> окружение -> config.json."""
+    try:
+        return (
+            brain.config.openai_api_key
+            or brain.config.get_env("OPENAI_API_KEY")
+            or brain.config.get("ai.api_key", "")
+            or ""
+        )
+    except Exception:
+        return ""
+
+
 def enable_windows_autostart():
     """Включить автозапуск JARVIS при включении ПК (Windows)."""
     if os.name != "nt":
@@ -104,7 +117,7 @@ def main():
         # Vision Module
         try:
             from ai.vision import VisionModule
-            brain.vision = VisionModule(api_key=brain.config.get('OPENAI_API_KEY', ''))
+            brain.vision = VisionModule(api_key=_openai_api_key(brain))
             print("✅ Vision Module инициализирован")
         except Exception as e:
             print(f"⚠️ Vision Module не инициализирован: {e}")
@@ -160,7 +173,7 @@ def main():
         # Streaming TTS
         try:
             from ai.streaming_tts import StreamingTTS
-            brain.streaming_tts = StreamingTTS(api_key=brain.config.get('OPENAI_API_KEY', ''))
+            brain.streaming_tts = StreamingTTS(api_key=_openai_api_key(brain))
             print("✅ Streaming TTS инициализирован")
         except Exception as e:
             print(f"⚠️ Streaming TTS не инициализирован: {e}")

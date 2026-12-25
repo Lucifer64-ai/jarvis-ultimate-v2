@@ -5,10 +5,39 @@
 import os
 import json
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
-from dotenv import load_dotenv
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # python-dotenv не установлен — работаем без .env
+    def load_dotenv(*args, **kwargs):
+        return False
+
+
+def _project_root() -> Path:
+    """Каталог проекта (для PyInstaller — каталог exe, иначе корень репозитория)."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    return Path(__file__).resolve().parent.parent
+
+
+def _resolve_config_path(config_file: str) -> Path:
+    """Найти config.json: явный путь -> корень проекта -> CWD -> code/JSON."""
+    candidate = Path(config_file)
+    if candidate.is_absolute():
+        return candidate
+    root = _project_root()
+    for fallback in (
+        root / config_file,
+        candidate,
+        root / "code" / "JSON" / candidate.name,
+    ):
+        if fallback.exists():
+            return fallback
+    return candidate
 
 
 class Config:
@@ -16,7 +45,7 @@ class Config:
 
     def __init__(self, config_file: str = "config.json"):
         load_dotenv()
-        self.config_file = Path(config_file)
+        self.config_file = _resolve_config_path(config_file)
         self.config = self._load_config()
 
     def _load_config(self) -> dict:

@@ -7,8 +7,13 @@ import time
 import threading
 import asyncio
 import os
+from pathlib import Path
 
-# Настройка пути для импорта модулей PyInstaller
+# Запуск из code/PY: добавляем корень проекта в путь импорта
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 from dotenv import load_dotenv
 
 from core.brain import JarvisBrain

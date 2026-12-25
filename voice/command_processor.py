@@ -141,28 +141,27 @@ class CommandProcessor:
         """Инициализация паттернов для распознавания команд."""
         self.patterns = {
             "shutdown": [
-                r"выключи(?:те)?(?:\s+компьютер)?",
+                r"выключи(?:те)?\s+(?:компьютер|пк)",
                 r"заверши(?:те)?\s+работу",
                 r"выключить\s+пк",
-                r"shutdown",
+                r"\bshutdown\b",
             ],
             "restart": [
-                r"перезагрузи(?:те)?(?:\s+компьютер)?",
-                r"перезагрузи(?:те)?\s+пк",
-                r"рестарт",
-                r"restart",
+                r"перезагрузи(?:те)?\s+(?:компьютер|пк)",
+                r"перезагрузить\s+пк",
+                r"\bрестарт\b",
+                r"\brestart\b",
             ],
             "lock": [
-                r"заблокируй(?:те)?(?:\s+экран)?",
-                r"заблокируй(?:те)?\s+компьютер",
-                r"лок",
-                r"lock",
+                r"заблокируй(?:те)?\s+(?:экран|компьютер)",
+                r"\bлок\b",
+                r"\block\b",
             ],
             "sleep": [
                 r"спящий\s+режим",
                 r"усни(?:те)?",
-                r"сон",
-                r"sleep",
+                r"\bсон\b",
+                r"\bsleep\b",
             ],
             "cancel_shutdown": [
                 r"отмени(?:те)?\s+выключение",
@@ -309,7 +308,7 @@ class CommandProcessor:
                 self.on_command_executed(command, result)
 
             return {
-                "status": "ok",
+                "status": "ok" if isinstance(result, dict) and result.get("status") != "error" else "error",
                 "command": command,
                 "action": action,
                 "result": result
