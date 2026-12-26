@@ -28,7 +28,7 @@ DefaultGroupName={#MyAppName}
 ; Output Settings
 OutputDir=output
 OutputBaseFilename=JARVIS_Ultimate_Setup_{#MyAppVersion}
-Compression=lzma2/ultra64
+Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile={#MyAppIcon}
