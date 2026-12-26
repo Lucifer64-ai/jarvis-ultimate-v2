@@ -110,6 +110,7 @@ def main():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             ws_server = create_websocket_server(brain)
+            brain.ws_server = ws_server
             loop.run_until_complete(ws_server.start())
 
         if _WEBSOCKET_AVAILABLE:
@@ -119,6 +120,16 @@ def main():
             print("📱 Мобильное приложение может подключиться через QR-код")
         else:
             print("⚠️ WebSocket сервер пропущен (модуль websockets не установлен)")
+
+        # Запуск мобильного HTTP/WS API (задачи, push-уведомления, команды)
+        try:
+            if brain.config.get("mobile.enabled", True):
+                from mobile.server import MobileServer
+                mobile_server = MobileServer(brain)
+                mobile_server.start_async()
+                print(f"✅ Mobile API запущен (порт {brain.config.mobile_api_port})")
+        except Exception as e:
+            print(f"⚠️ Mobile API не запущен: {e}")
 
         # Инициализация новых модулей (ленивые импорты —Some модули требуют Windows-специфичных библиотек)
         print("\n🚀 Инициализация новых модулей...")

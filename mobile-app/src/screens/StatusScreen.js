@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import WebSocketService from '../services/websocket';
+import connection from '../services/connection';
 
 export default function StatusScreen() {
   const [status, setStatus] = useState({
@@ -13,22 +13,28 @@ export default function StatusScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
+    const unsubscribe = connection.addListener((ev) => {
+      if (ev.type === 'status' && ev.data) setStatus(ev.data);
+    });
+    if (!connection.isConnected()) {
+      connection.connect().catch(() => {});
+    }
     fetchStatus();
     const interval = setInterval(fetchStatus, 5000); // Обновление каждые 5 секунд
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      unsubscribe && unsubscribe();
+    };
   }, []);
 
   const fetchStatus = async () => {
     try {
-      const ws = new WebSocketService('ws://192.168.1.100:8765');
-      await ws.connect();
-      ws.send({ type: 'get_status' });
-
-      ws.onMessage = (data) => {
-        if (data.type === 'status') {
-          setStatus(data.data);
-        }
-      };
+      if (connection.isConnected()) {
+        connection.send({ type: 'get_status' });
+      } else {
+        await connection.connect();
+        connection.send({ type: 'get_status' });
+      }
     } catch (e) {
       console.error('Ошибка получения статуса:', e);
     }

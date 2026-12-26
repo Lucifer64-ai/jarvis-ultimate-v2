@@ -173,15 +173,15 @@ class Config:
 
     @property
     def mobile_api_host(self) -> str:
-        return self.get_env("MOBILE_API_HOST", "0.0.0.0")
+        return self.get_env("MOBILE_API_HOST", self.get("mobile.host", "0.0.0.0"))
 
     @property
     def mobile_api_port(self) -> int:
-        return self.get_env_int("MOBILE_API_PORT", 8080)
+        return self.get_env_int("MOBILE_API_PORT", int(self.get("mobile.port", 8080)))
 
     @property
     def mobile_api_secret(self) -> Optional[str]:
-        return self.get_env("MOBILE_API_SECRET")
+        return self.get_env("MOBILE_API_SECRET", self.get("mobile.secret"))
 
     @property
     def websocket_port(self) -> int:

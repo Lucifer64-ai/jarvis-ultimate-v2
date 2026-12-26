@@ -307,12 +307,19 @@ class CommandProcessor:
             if self.on_command_executed:
                 self.on_command_executed(command, result)
 
-            return {
+            response = {
                 "status": "ok" if isinstance(result, dict) and result.get("status") != "error" else "error",
                 "command": command,
                 "action": action,
-                "result": result
+                "result": result,
             }
+            # Прокидываем сообщение/доклад из внутреннего результата на верхний уровень
+            if isinstance(result, dict):
+                if result.get("message") is not None:
+                    response["message"] = result.get("message")
+                if result.get("launch_report") is not None:
+                    response["launch_report"] = result.get("launch_report")
+            return response
         except Exception as e:
             self.logger.error(f"Ошибка выполнения команды {command}: {e}")
             return {"status": "error", "message": str(e)}

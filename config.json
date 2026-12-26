@@ -230,5 +230,12 @@
     "pause_system_monitor": true,
     "pause_proactive": true,
     "pause_voice": false
+  },
+  "mobile": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8080,
+    "secret": "",
+    "persistent_connection": true
   }
 }

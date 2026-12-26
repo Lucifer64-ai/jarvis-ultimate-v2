@@ -1,22 +1,27 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet, Alert } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView } from 'react-native';
 import Voice from '@react-native-voice/voice';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import WebSocketService from '../services/websocket';
+import connection from '../services/connection';
 
 export default function HomeScreen({ navigation }) {
   const [command, setCommand] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [response, setResponse] = useState('');
   const [isConnected, setIsConnected] = useState(false);
-  const [serverUrl, setServerUrl] = useState('');
-  const socketRef = useRef(null);
+  const [events, setEvents] = useState([]);
 
   useEffect(() => {
-    // Загружаем настройки подключения
-    loadConnectionSettings();
+    const unsubscribe = connection.addListener((ev) => {
+      if (ev.type === 'connected') setIsConnected(true);
+      else if (ev.type === 'disconnected') setIsConnected(false);
+      else if (ev.type === 'command_result') {
+        const r = ev.result || {};
+        setResponse(r.message || JSON.stringify(r));
+      } else if (ev.type === 'notify') {
+        setEvents((prev) => [{ title: ev.title, message: ev.message, ts: ev.timestamp }, ...prev].slice(0, 10));
+      }
+    });
 
-    // Инициализация голосового распознавания
     Voice.onSpeechStart = () => setIsListening(true);
     Voice.onSpeechEnd = () => setIsListening(false);
     Voice.onSpeechResults = (e) => {
@@ -26,59 +31,31 @@ export default function HomeScreen({ navigation }) {
       }
     };
 
+    // Постоянное подключение к JARVIS
+    connection.connect()
+      .then(() => setIsConnected(connection.isConnected()))
+      .catch((e) => console.log('connect failed:', e && e.message));
+
     return () => {
+      unsubscribe && unsubscribe();
       Voice.destroy();
+      // соединение НЕ рвём при переходе между экранами — оно постоянное
     };
   }, []);
 
-  const loadConnectionSettings = async () => {
-    try {
-      const ip = await AsyncStorage.getItem('server_ip');
-      const port = await AsyncStorage.getItem('server_port');
-      const token = await AsyncStorage.getItem('auth_token');
-      const tls = await AsyncStorage.getItem('server_tls');
-
-      if (ip && port) {
-        const url = `${tls === 'true' ? 'wss' : 'ws'}://${ip}:${port}`;
-        setServerUrl(url);
-
-        // Подключаемся к WebSocket
-        const ws = new WebSocketService(url);
-        socketRef.current = ws;
-        ws.onConnect = () => {
-          setIsConnected(true);
-          // Отправляем токен авторизации
-          if (token) {
-            ws.send({ type: 'auth', token });
-          }
-        };
-        ws.onDisconnect = () => setIsConnected(false);
-        ws.onMessage = (data) => {
-          if (data.type === 'auth_success') {
-            Alert.alert('Успешно', 'Подключено к JARVIS!');
-          } else if (data.type === 'command_result') {
-            setResponse(data.result.message || 'Команда выполнена');
-          }
-        };
-        ws.connect();
-      }
-    } catch (e) {
-      console.error('Ошибка загрузки настроек:', e);
-    }
-  };
-
   const sendCommand = async (text) => {
-    if (!isConnected) {
-      Alert.alert('Ошибка', 'Нет подключения к JARVIS. Отсканируйте QR-код.');
+    const cmd = (text || '').trim();
+    if (!cmd) return;
+    if (!connection.isConnected()) {
+      Alert.alert('Ошибка', 'Нет подключения к JARVIS. Открывайте экран настроек для подключения.');
       return;
     }
-
-    const ws = socketRef.current;
-    if (!ws || !ws.isConnected()) {
-      Alert.alert('Ошибка', 'Нет активного соединения с JARVIS.');
-      return;
+    setResponse('Выполняю, Сэр...');
+    try {
+      await connection.sendCommand(cmd);
+    } catch (e) {
+      Alert.alert('Ошибка', e.message);
     }
-    ws.send({ type: 'command', text });
   };
 
   const startListening = async () => {
@@ -90,232 +67,105 @@ export default function HomeScreen({ navigation }) {
   };
 
   const stopListening = async () => {
-    try {
-      await Voice.stop();
-    } catch (e) {
-      console.error(e);
-    }
+    try { await Voice.stop(); } catch (e) { /* ignore */ }
   };
 
-  return (
-    <View style={styles.container}>
-      {/* Статус подключения */}
-      <View style={styles.statusBar}>
-        <View style={[styles.statusDot, { backgroundColor: isConnected ? '#00ff00' : '#ff0000' }]} />
-        <Text style={styles.statusText}>
-          {isConnected ? 'Подключено' : 'Отключено'}
-        </Text>
+  const quick = [
+    { text: 'Запусти браузер' },
+    { text: 'Который час?' },
+    { text: 'Доложи обстановку' },
+    { text: 'Статус системы' },
+  ];
 
-        {!isConnected && (
-          <TouchableOpacity
-            style={styles.qrButton}
-            onPress={() => navigation.navigate('QRScanner')}
-          >
-            <Text style={styles.qrButtonText}>📷 Подключить</Text>
-          </TouchableOpacity>
-        )}
+  return (
+    <ScrollView style={styles.container}>
+      <View style={styles.statusBar}>
+        <View style={[styles.statusDot, { backgroundColor: isConnected ? '#00ff7f' : '#ff3b30' }]} />
+        <Text style={styles.statusText}>{isConnected ? 'Подключено (постоянно)' : 'Нет связи'}</Text>
+        <TouchableOpacity style={styles.linkBtn} onPress={() => navigation.navigate('Settings')}>
+          <Text style={styles.linkBtnText}>⚙️</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Ответ JARVIS */}
-      {response && (
+      {response ? (
         <View style={styles.responseBox}>
           <Text style={styles.responseLabel}>JARVIS:</Text>
           <Text style={styles.responseText}>{response}</Text>
         </View>
-      )}
+      ) : null}
 
-      {/* Поле ввода команды */}
       <View style={styles.inputContainer}>
         <TextInput
           style={styles.input}
-          placeholder="Введите команду..."
+          placeholder="Скажите: Джарвис, запусти программу..."
           placeholderTextColor="#666"
           value={command}
           onChangeText={setCommand}
           onSubmitEditing={() => sendCommand(command)}
         />
-        <TouchableOpacity
-          style={[styles.voiceButton, isListening && styles.voiceButtonActive]}
-          onPress={isListening ? stopListening : startListening}
-        >
-          <Text style={styles.voiceButtonText}>
-            {isListening ? '🎤' : '🎤'}
-          </Text>
+        <TouchableOpacity style={styles.voiceButton} onPress={isListening ? stopListening : startListening}>
+          <Text style={styles.voiceButtonText}>🎤</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Быстрые команды */}
       <View style={styles.quickCommands}>
-        <Text style={styles.sectionTitle}>Быстрые команды:</Text>
-        <View style={styles.commandGrid}>
-          {[
-            { text: 'Который час?', icon: '🕐' },
-            { text: 'Какая погода?', icon: '🌤' },
-            { text: 'Запусти браузер', icon: '🌐' },
-            { text: 'Выключи компьютер', icon: '⏻' }
-          ].map((cmd, idx) => (
-            <TouchableOpacity
-              key={idx}
-              style={styles.commandButton}
-              onPress={() => sendCommand(cmd.text)}
-            >
-              <Text style={styles.commandIcon}>{cmd.icon}</Text>
-              <Text style={styles.commandText}>{cmd.text}</Text>
-            </TouchableOpacity>
+        {quick.map((c, i) => (
+          <TouchableOpacity key={i} style={styles.commandButton} onPress={() => sendCommand(c.text)}>
+            <Text style={styles.commandText}>{c.text}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {events.length > 0 ? (
+        <View style={styles.eventsBox}>
+          <Text style={styles.sectionTitle}>Доклады</Text>
+          {events.map((e, i) => (
+            <View key={i} style={styles.eventItem}>
+              <Text style={styles.eventTitle}>{e.title}</Text>
+              <Text style={styles.eventMessage}>{e.message}</Text>
+            </View>
           ))}
         </View>
-      </View>
+      ) : null}
 
-      {/* Навигация */}
       <View style={styles.navButtons}>
-        <TouchableOpacity
-          style={styles.navButton}
-          onPress={() => navigation.navigate('Status')}
-        >
-          <Text style={styles.navButtonText}>📊 Статус</Text>
+        <TouchableOpacity style={styles.navButton} onPress={() => navigation.navigate('Tasks')}>
+          <Text style={styles.navButtonText}>🗂 Задачи</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.navButton}
-          onPress={() => navigation.navigate('Log')}
-        >
+        <TouchableOpacity style={styles.navButton} onPress={() => navigation.navigate('Log')}>
           <Text style={styles.navButtonText}>📝 Лог</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.navButton}
-          onPress={() => navigation.navigate('Settings')}
-        >
+        <TouchableOpacity style={styles.navButton} onPress={() => navigation.navigate('Settings')}>
           <Text style={styles.navButtonText}>⚙️ Настройки</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f0f1e',
-    padding: 20
-  },
-  statusBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20
-  },
-  statusDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginRight: 10
-  },
-  statusText: {
-    color: '#00d4ff',
-    fontSize: 16,
-    flex: 1
-  },
-  qrButton: {
-    backgroundColor: '#00d4ff',
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    borderRadius: 8
-  },
-  qrButtonText: {
-    color: '#0f0f1e',
-    fontSize: 14,
-    fontWeight: 'bold'
-  },
-  responseBox: {
-    backgroundColor: '#1a1a2e',
-    padding: 15,
-    borderRadius: 10,
-    marginBottom: 20,
-    borderLeftWidth: 3,
-    borderLeftColor: '#00d4ff'
-  },
-  responseLabel: {
-    color: '#00d4ff',
-    fontSize: 14,
-    fontWeight: 'bold',
-    marginBottom: 5
-  },
-  responseText: {
-    color: '#fff',
-    fontSize: 16
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    marginBottom: 20
-  },
-  input: {
-    flex: 1,
-    backgroundColor: '#1a1a2e',
-    color: '#fff',
-    padding: 15,
-    borderRadius: 10,
-    marginRight: 10,
-    fontSize: 16
-  },
-  voiceButton: {
-    backgroundColor: '#1a1a2e',
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  voiceButtonActive: {
-    backgroundColor: '#00d4ff'
-  },
-  voiceButtonText: {
-    fontSize: 24
-  },
-  quickCommands: {
-    marginBottom: 20
-  },
-  sectionTitle: {
-    color: '#00d4ff',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 10
-  },
-  commandGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between'
-  },
-  commandButton: {
-    backgroundColor: '#1a1a2e',
-    padding: 15,
-    borderRadius: 10,
-    width: '48%',
-    marginBottom: 10,
-    alignItems: 'center'
-  },
-  commandIcon: {
-    fontSize: 24,
-    marginBottom: 5
-  },
-  commandText: {
-    color: '#fff',
-    fontSize: 14,
-    textAlign: 'center'
-  },
-  navButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginTop: 'auto'
-  },
-  navButton: {
-    backgroundColor: '#1a1a2e',
-    padding: 15,
-    borderRadius: 10,
-    flex: 1,
-    marginHorizontal: 5,
-    alignItems: 'center'
-  },
-  navButtonText: {
-    color: '#00d4ff',
-    fontSize: 14,
-    fontWeight: 'bold'
-  }
+  container: { flex: 1, backgroundColor: '#0f0f1e', padding: 20 },
+  statusBar: { flexDirection: 'row', alignItems: 'center', marginBottom: 15 },
+  statusDot: { width: 12, height: 12, borderRadius: 6, marginRight: 8 },
+  statusText: { color: '#ccc', flex: 1 },
+  linkBtn: { padding: 6 },
+  linkBtnText: { fontSize: 20 },
+  responseBox: { backgroundColor: '#1a1a2e', borderRadius: 10, padding: 15, marginBottom: 15, borderLeftWidth: 3, borderLeftColor: '#00d4ff' },
+  responseLabel: { color: '#00d4ff', fontWeight: 'bold', marginBottom: 6 },
+  responseText: { color: '#fff', fontSize: 15 },
+  inputContainer: { flexDirection: 'row', marginBottom: 15 },
+  input: { flex: 1, backgroundColor: '#1a1a2e', borderRadius: 10, padding: 12, color: '#fff' },
+  voiceButton: { justifyContent: 'center', padding: 12, marginLeft: 8, backgroundColor: '#1a1a2e', borderRadius: 10 },
+  voiceButtonText: { fontSize: 20 },
+  quickCommands: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 15 },
+  commandButton: { backgroundColor: '#1a1a2e', borderRadius: 8, padding: 10, margin: 4 },
+  commandText: { color: '#00d4ff', fontSize: 13 },
+  eventsBox: { backgroundColor: '#1a1a2e', borderRadius: 10, padding: 12, marginBottom: 15 },
+  sectionTitle: { color: '#00d4ff', fontWeight: 'bold', marginBottom: 8 },
+  eventItem: { borderBottomWidth: 1, borderBottomColor: '#2a2a4e', paddingVertical: 6 },
+  eventTitle: { color: '#00d4ff', fontSize: 12, fontWeight: 'bold' },
+  eventMessage: { color: '#ddd', fontSize: 13 },
+  navButtons: { flexDirection: 'row', justifyContent: 'space-between' },
+  navButton: { backgroundColor: '#1a1a2e', borderRadius: 10, padding: 12, flex: 1, marginHorizontal: 4, alignItems: 'center' },
+  navButtonText: { color: '#00d4ff', fontWeight: 'bold' },
 });

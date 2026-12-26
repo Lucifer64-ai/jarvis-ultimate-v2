@@ -169,6 +169,7 @@ a = Analysis(
         'core.brain',
         'core.config',
         'core.websocket_server',
+        'core.task_store',
         'core.qr_connection',
         'core.event_bus',
         'core.plugin_manager',

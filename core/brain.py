@@ -66,6 +66,14 @@ class JarvisBrain:
         self.game_agent = None
         self.vision = None
 
+        # Мобильное подключение / задачи
+        self.ws_server = None
+        try:
+            from core.task_store import get_task_store
+            self.task_store = get_task_store()
+        except Exception:
+            self.task_store = None
+
         # Voice Personality
         self.voice_personality = None
 
@@ -524,11 +532,11 @@ class JarvisBrain:
         elif module_name == "app":
             if self.app_launcher:
                 if method_name == "open_notepad":
-                    return self.app_launcher.launch("блокнот")
+                    return self._launch_app_with_report("блокнот")
                 elif method_name == "open_calculator":
-                    return self.app_launcher.launch("калькулятор")
+                    return self._launch_app_with_report("калькулятор")
                 elif method_name == "open_browser":
-                    return self.app_launcher.launch("браузер")
+                    return self._launch_app_with_report("браузер")
             return {"status": "error", "message": "Модуль app недоступен"}
 
         elif module_name == "process":
@@ -711,10 +719,33 @@ class JarvisBrain:
             self.hud.set_status("PROCESSING")
             self.hud.set_voice_active(True)
 
+        # Сохраняем запрос в TaskStore (постоянная история задач/запросов)
+        task = None
+        try:
+            if getattr(self, "task_store", None) is not None:
+                task = self.task_store.add(text, source="text", status="pending")
+        except Exception:
+            task = None
+
         result = self._process_command_inner(text, text_lower)
         if self.hud:
             self.hud.set_status("IDLE")
             self.hud.set_voice_active(False)
+
+        # Обновляем задачу результатом
+        try:
+            if task and getattr(self, "task_store", None) is not None:
+                status = result.get("status", "ok") if isinstance(result, dict) else "ok"
+                self.task_store.update(
+                    task["id"],
+                    status=status,
+                    message=(result.get("message") if isinstance(result, dict) else str(result)),
+                    result=result if isinstance(result, dict) else {"value": str(result)},
+                    meta={"task": text},
+                )
+        except Exception:
+            pass
+
         # Обучение: фиксируем команду в истории для анализа паттернов
         try:
             lm = getattr(self, "learning_manager", None)
@@ -724,6 +755,82 @@ class JarvisBrain:
         except Exception as e:
             self.logger.debug(f"Не удалось записать команду в историю обучения: {e}")
         return result
+
+    def _handle_tasks_command(self) -> Dict:
+        """Показать последние сохранённые запросы/задачи."""
+        store = getattr(self, "task_store", None)
+        if store is None:
+            return {"status": "error", "message": "Хранилище задач недоступно"}
+        tasks = store.list(limit=10)
+        if not tasks:
+            return {"status": "ok", "message": "Журнал задач пуст, Сэр."}
+        lines = []
+        for t in tasks:
+            status = t.get("status", "?")
+            mark = "✓" if status == "ok" else ("✗" if status == "error" else "…")
+            lines.append(f"{mark} {t.get('created_at', '')[:16].replace('T', ' ')} — {t.get('request', '')}")
+        return {"status": "ok", "message": "Последние запросы, Сэр:\n" + "\n".join(lines),
+                "tasks": tasks, "stats": store.stats()}
+
+    def _try_early_app_launch(self, text_lower: str):
+        """Если фраза — «запусти/открой <известное приложение>», запустить сразу
+        (до делегирования агентам) и вернуть доклад на телефон."""
+        if not getattr(self, "app_launcher", None):
+            return None
+        low = text_lower.strip()
+        if not any(low.startswith(p) or f" {p} " in f" {low} " for p in ("запусти", "открой")):
+            return None
+        # Не перехватывать специальные команды
+        for skip in ("env", "переменные окружения", "худа", "голограмм", "настройк", "терминал"):
+            if skip in low:
+                return None
+        cleaned = self.app_launcher._clean_app_name(low)
+        apps = getattr(self.app_launcher, "apps", {})
+        if cleaned in apps or any(k in cleaned for k in apps if len(k) >= 3):
+            return self._launch_app_with_report(low)
+        return None
+
+    def _launch_app_with_report(self, text_lower: str) -> Dict:
+        """Запустить приложение по команде и отправить доклад на телефон."""
+        try:
+            app_name = self.app_launcher._clean_app_name(text_lower) or text_lower.strip()
+        except Exception:
+            app_name = text_lower.strip()
+        result = self.app_launcher.launch(text_lower)
+        try:
+            ok = isinstance(result, dict) and result.get("status") == "ok"
+            if ok:
+                msg = result.get("message") or f"Запущено: {app_name}"
+                result["launch_report"] = {"app": app_name, "launched": True, "message": msg}
+                self.notify_phone(
+                    "J.A.R.V.I.S.",
+                    f"Сэр, {app_name} запущено. {msg}".strip(),
+                    kind="launch",
+                    data={"app": app_name, "message": msg},
+                )
+            else:
+                err = result.get("message", "не удалось запустить") if isinstance(result, dict) else str(result)
+                self.notify_phone(
+                    "J.A.R.V.I.S.",
+                    f"Сэр, не удалось запустить «{app_name}»: {err}",
+                    kind="error",
+                    data={"app": app_name, "error": err},
+                )
+        except Exception as e:
+            self.logger.debug(f"launch report fail: {e}")
+        return result
+
+    def notify_phone(self, title: str, message: str, kind: str = "info",
+                     data: Optional[Dict] = None) -> Dict:
+        """Отправить push-уведомление (доклад) на телефон, если он подключён."""
+        ws = getattr(self, "ws_server", None)
+        if ws is None:
+            return {"status": "skipped", "reason": "websocket сервер не запущен"}
+        try:
+            return ws.push_notification(title, message, kind=kind, data=data or {})
+        except Exception as e:
+            self.logger.debug(f"notify_phone fail: {e}")
+            return {"status": "error", "message": str(e)}
 
     def _handle_destructive_request(self, text: str, text_lower: str):
         """Если команда опасная — вернуть запрос подтверждения, иначе None."""
@@ -757,9 +864,19 @@ class JarvisBrain:
             if result.get("status") != "unknown":
                 return result
 
+        # История запросов/задач (TaskStore)
+        if any(p in text_lower for p in ["мои задачи", "список задач", "последние запросы",
+                                          "что я просил", "история запросов", "журнал задач"]):
+            return self._handle_tasks_command()
+
         # Обработка команд управления агентами
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
+
+        # === Ранний запуск программ: «Джарвис, запусти программу браузер» ===
+        early_launch = self._try_early_app_launch(text_lower)
+        if early_launch is not None:
+            return early_launch
 
         # === Тихий/игровой режим (пауза фоновой нагрузки: LLM, HUD, мониторинг) ===
         if "макрос" not in text_lower and any(w in text_lower for w in [
@@ -997,7 +1114,7 @@ class JarvisBrain:
 
         if any(word in text_lower for word in ["запусти", "открой"]):
             if self.app_launcher:
-                return self.app_launcher.launch(text_lower)
+                return self._launch_app_with_report(text_lower)
             return {"status": "error", "message": "Модуль запуска приложений недоступен"}
 
         if any(word in text_lower for word in ["убери", "очисти"]):
