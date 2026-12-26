@@ -60,6 +60,8 @@ jobs:
         shell: pwsh
         env:
           LLM_MODEL: ${{ inputs.llm_model || 'qwen2.5-7b' }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: |
           python scripts/setup_models.py --llm-only --llm "$env:LLM_MODEL"
           # config.json указывает на скачанную модель (она попадёт в exe и установщик)

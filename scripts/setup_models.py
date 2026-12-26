@@ -10,6 +10,14 @@ import zipfile
 import shutil
 from pathlib import Path
 
+# Windows-консоль (cp1252) не умеет печатать эмодзи — переключаем вывод в UTF-8
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 
 def download_file(url: str, dest: str, desc: str = ""):
     """Скачивание файла с прогрессом."""
