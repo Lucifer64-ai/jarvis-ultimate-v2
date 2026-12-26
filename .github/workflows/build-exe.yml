@@ -140,6 +140,9 @@ jobs:
             Write-Error "❌ No installer found in output"
             exit 1
           }
+          Get-ChildItem installer\output\*.bin -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "✅ Data slice: $($_.Name) ($([math]::Round($_.Length / 1MB, 1)) MB)"
+          }
         shell: pwsh
 
       - name: Create JARVIS_internal.zip for release
@@ -171,7 +174,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: JARVIS-Installer-${{ github.run_number }}
-          path: installer/output/*.exe
+          path: |
+            installer/output/*.exe
+            installer/output/*.bin
+          if-no-files-found: error
           retention-days: 30
 
       - name: Create Release (on tag)
@@ -185,12 +191,12 @@ jobs:
 
             ### 📦 Downloads
             - **JARVIS.exe** — Portable executable (in JARVIS-EXE artifact)
-            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** — Windows installer (offline, все компоненты внутри)
+            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** + **Setup-*.bin** — Windows installer (offline, все компоненты внутри; скачайте exe и bin в одну папку)
             - **JARVIS_internal.zip** — Дополнительный архив компонентов
 
             ### 🔧 Installation
             1. Run `JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe` (requires Administrator)
-            2. Installer ставит все компоненты офлайн
+            2. Положите Setup.exe и Setup-*.bin в одну папку, запустите Setup.exe — всё ставится офлайн
             3. Configure `.env` in installation folder with your API keys
             4. Launch from Start Menu or Desktop shortcut
 
@@ -211,6 +217,7 @@ jobs:
           prerelease: false
           files: |
             installer/output/*.exe
+            installer/output/*.bin
             installer/output/JARVIS_internal.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

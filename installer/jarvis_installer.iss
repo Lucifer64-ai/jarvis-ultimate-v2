@@ -29,7 +29,13 @@ DefaultGroupName={#MyAppName}
 OutputDir=output
 OutputBaseFilename=JARVIS_Ultimate_Setup_{#MyAppVersion}
 Compression=lzma2/fast
-SolidCompression=yes
+; Setup.exe > 4.2 GB требует disk spanning (Inno Setup limit): крупные файлы (LLM 4.7 ГБ)
+; выносятся в Setup-1.bin рядом с Setup.exe — оба файла кладутся в одну папку
+DiskSpanning=yes
+DiskSliceSize=2000000000
+SlicesPerDisk=1
+; GGUF уже сжат — не тратим время на solid-компрессию гигабайтной модели
+SolidCompression=no
 WizardStyle=modern
 SetupIconFile={#MyAppIcon}
 UninstallDisplayIcon={app}\{#MyAppExeName}.exe

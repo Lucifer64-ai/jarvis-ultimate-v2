@@ -99,7 +99,20 @@ def main():
         print(f"⚠️ Не удалось подготовить рабочий каталог: {e}")
 
     # Инициализация JARVIS
-    brain = JarvisBrain()
+    try:
+        brain = JarvisBrain()
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        print(f"\n❌ Критическая ошибка инициализации: {tb}")
+        try:
+            from core.paths import app_home
+            crash_log = app_home() / "logs" / "crash.log"
+            crash_log.parent.mkdir(parents=True, exist_ok=True)
+            crash_log.write_text(tb, encoding="utf-8")
+        except Exception:
+            pass
+        sys.exit(1)
 
     try:
 
@@ -370,8 +383,20 @@ def main():
     except Exception as e:
         print(f"\n❌ Критическая ошибка: {e}")
         import traceback
+        tb = traceback.format_exc()
         traceback.print_exc()
-        brain.stop()
+        # В оконной сборке (console=False) stderr никуда не виден — пишем в лог
+        try:
+            from core.paths import app_home
+            crash_log = app_home() / "logs" / "crash.log"
+            crash_log.parent.mkdir(parents=True, exist_ok=True)
+            crash_log.write_text(tb, encoding="utf-8")
+        except Exception:
+            pass
+        try:
+            brain.stop()
+        except Exception:
+            pass
         sys.exit(1)
 
 
