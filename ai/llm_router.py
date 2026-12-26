@@ -8,6 +8,7 @@ API ключи не требуются для работы.
 
 import os
 import socket
+from pathlib import Path
 from typing import Dict, Optional
 from datetime import datetime
 
@@ -200,7 +201,11 @@ class LLMRouter:
             "ollama_installed": self.ollama.ollama_installed if self.ollama else False,
             "llama_cpp_available": self.llama_cpp is not None and self.llama_cpp.is_ready() if self.llama_cpp else False,
             "llama_cpp_installed": self.llama_cpp.llama_installed if self.llama_cpp else False,
-            "llama_cpp_model": self.llama_cpp.model_name if (self.llama_cpp and self.llama_cpp.model_name) else None,
+            "llama_cpp_model": (
+                self.llama_cpp.model_name
+                or (Path(self.llama_cpp.model_path).name
+                    if (self.llama_cpp and getattr(self.llama_cpp, "model_path", "")) else None)
+            ) if self.llama_cpp else None,
             "llama_cpp_gpu_layers": getattr(self.llama_cpp, "n_gpu_layers", None) if self.llama_cpp else None,
             "llama_cpp_cpu_only": getattr(self.llama_cpp, "cpu_only", False) if self.llama_cpp else False,
             "llama_cpp_threads": getattr(self.llama_cpp, "n_threads", None) if self.llama_cpp else None,

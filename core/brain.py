@@ -10,6 +10,15 @@ from core.plugin_manager import PluginManager
 from agents.agent_manager import AgentManager
 from agents.file_saver import get_file_saver
 
+try:
+    from ai.jarvis_persona import phrase as _jarvis_phrase, greeting_by_hour as _jarvis_greeting
+except Exception:  # pragma: no cover
+    def _jarvis_phrase(key: str, **kwargs) -> str:
+        return ""
+
+    def _jarvis_greeting(hour: int) -> str:
+        return "Добрый день, Сэр."
+
 
 class JarvisBrain:
     """Главный контроллер и обработка команд JARVIS."""
@@ -730,7 +739,7 @@ class JarvisBrain:
             self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
             return {
                 "status": "confirmation_required",
-                "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
+                "message": "Это опасное действие, Сэр. Скажите «подтвердить» для выполнения или «отмена».",
             }
         return None
 
@@ -807,9 +816,19 @@ class JarvisBrain:
         if any(keyword in text_lower for keyword in agent_keywords):
             return self._handle_agent_task(text_lower)
 
-        # Стандартные команды
-        if any(word in text_lower for word in ["привет", "здравствуй", "добрый день"]):
-            return {"status": "ok", "message": "Приветствую! Чем могу помочь?", "text": text}
+        # Стандартные команды (характер Джарвиса)
+        import datetime as _dt
+        if any(word in text_lower for word in ["привет", "здравствуй", "добрый день", "доброе утро", "добрый вечер", "хай"]):
+            return {"status": "ok", "message": _jarvis_greeting(_dt.datetime.now().hour), "text": text}
+
+        if any(word in text_lower for word in ["спасибо", "благодарю"]):
+            return {"status": "ok", "message": _jarvis_phrase("thanks") or "Всегда к вашим услугам, Сэр."}
+
+        if any(word in text_lower for word in ["пока", "до свидания", "прощай"]):
+            return {"status": "ok", "message": _jarvis_phrase("farewell") or "Ухожу в режим ожидания, Сэр."}
+
+        if any(word in text_lower for word in ["доложи обстановку", "доложи", "сводка", "сводку", "статус систем", "как системы"]):
+            return self._handle_status_report_command()
 
         if any(word in text_lower for word in ["погода", "температура"]):
             return self._handle_weather_command(text_lower)
@@ -992,6 +1011,37 @@ class JarvisBrain:
             return self.llm_router.chat(text)
 
         return {"status": "ok", "message": "Команда не распознана", "text": text}
+
+    def _handle_status_report_command(self) -> Dict:
+        """Краткий доклад «как системы» в стиле Джарвиса."""
+        import datetime as _dt
+        parts = [_jarvis_greeting(_dt.datetime.now().hour)]
+        try:
+            import psutil
+            cpu = psutil.cpu_percent(interval=None)
+            ram = psutil.virtual_memory().percent
+            disk = psutil.disk_usage("/" if __import__("os").name != "nt" else "C:\\").percent
+            parts.append(f"Процессор {cpu:.0f}%, память {ram:.0f}%, диск {disk:.0f}%.")
+            try:
+                bat = psutil.sensors_battery()
+                if bat is not None:
+                    parts.append(f"Заряд батареи {bat.percent:.0f}%" + (" (питание подключено)." if bat.power_plugged else "."))
+            except Exception:
+                pass
+        except Exception:
+            pass
+        try:
+            router = getattr(self, "llm_router", None)
+            if router is not None:
+                st = router.get_status()
+                model = st.get("llama_cpp_model") or "не загружена"
+                parts.append(f"Локальный ИИ: {model}.")
+        except Exception:
+            pass
+        if getattr(self, "quiet_mode", False):
+            parts.append("Игровой режим включён.")
+        parts.append(_jarvis_phrase("status_ok") or "Все системы в норме, Сэр.")
+        return {"status": "ok", "message": " ".join(parts)}
 
     def _handle_quiet_mode_command(self, text: str) -> Dict:
         """Тихий/игровой режим: пауза фоновой нагрузки, чтобы не мешать играм."""
@@ -1539,6 +1589,15 @@ class JarvisBrain:
             self.voice_recognizer.start_listening()
 
         self.logger.info("JARVIS запущен и готов к работе")
+
+        # Приветствие Джарвиса при старте (голосом, если доступно)
+        try:
+            import datetime as _dt
+            greeting = _jarvis_greeting(_dt.datetime.now().hour)
+            if greeting and not getattr(self, "quiet_mode", False):
+                self.speak(greeting)
+        except Exception:
+            pass
 
         if self.toast_notifications:
             self.toast_notifications.show_toast("JARVIS", "Система запущена")

@@ -91,7 +91,8 @@
     "cpu_threshold": 90,
     "ram_threshold": 90,
     "disk_threshold": 90,
-    "battery_low": 20
+    "battery_low": 20,
+    "evening_hour": 22
   },
   "system_monitor": {
     "enabled": true,

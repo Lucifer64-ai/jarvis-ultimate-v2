@@ -354,10 +354,14 @@ class OllamaIntegration:
 
     def _build_prompt(self, message: str, context: str = "") -> str:
         """Построение промпта с контекстом."""
-        system_prompt = """Ты — J.A.R.V.I.S., персональный ИИ-ассистент в духе Джарвиса.
-Обращайся к пользователю «Сэр». Говори спокойно, вежливо и кратко,
-с лёгкой британской сдержанностью и сухим юмором. Отвечай на русском языке.
-Ты именно Джарвис, а не Тони Старк."""
+        try:
+            from ai.jarvis_persona import build_system_prompt
+            system_prompt = build_system_prompt()
+        except Exception:
+            system_prompt = (
+                "Ты — J.A.R.V.I.S., персональный ИИ-ассистент в духе Джарвиса. "
+                "Обращайся «Сэр», отвечай кратко и по-британски сдержанно."
+            )
 
         # Добавляем историю
         history_text = "\n".join([

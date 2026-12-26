@@ -211,6 +211,7 @@ a = Analysis(
         'ai.vision',
         'ai.game_agent',
         'ai.hardware_profile',
+        'ai.jarvis_persona',
         'ai.pixel_eyes',
         'ai.wake_word',
         'ai.browser_automation',

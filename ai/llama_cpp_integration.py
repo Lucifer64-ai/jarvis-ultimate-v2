@@ -7,12 +7,9 @@ JARVIS llama.cpp Integration
 from pathlib import Path
 from typing import Dict, List, Optional
 
-JARVIS_SYSTEM_PROMPT = (
-    "Ты — J.A.R.V.I.S. (Just A Rather Very Intelligent System), персональный "
-    "ИИ-ассистент в духе Джарвиса. Обращайся к пользователю «Сэр». Говори "
-    "спокойно, вежливо, кратко, с лёгкой британской сдержанностью и сухим "
-    "юмором. Отвечай на русском языке. Ты именно Джарвис, а не Тони Старк."
-)
+from ai.jarvis_persona import build_system_prompt, few_shot_messages
+
+JARVIS_SYSTEM_PROMPT = build_system_prompt()
 
 
 class LlamaCppIntegration:
@@ -282,6 +279,9 @@ class LlamaCppIntegration:
 
     def _messages(self, message: str, context: str = "") -> List[Dict]:
         messages: List[Dict] = [{"role": "system", "content": JARVIS_SYSTEM_PROMPT}]
+        # Few-shot примеры стиля общения (когда нет длинной истории)
+        if len(self.conversation_history) <= 2:
+            messages.extend(few_shot_messages())
         if context:
             messages.append({"role": "system", "content": f"Контекст: {context}"})
         for m in self.conversation_history[-10:]:
