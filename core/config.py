@@ -38,6 +38,9 @@ def _resolve_config_path(config_file: str) -> Path:
         return candidate
     fallbacks = []
     if getattr(sys, "frozen", False):
+        # В установленном приложении сначала — конфиг в рабочем каталоге (пишется),
+        # затем рядом с exe, затем встроенный в _MEIPASS.
+        fallbacks.append(Path.cwd() / config_file)
         exe_dir = Path(sys.executable).resolve().parent
         fallbacks.append(exe_dir / config_file)
         fallbacks.append(Path(getattr(sys, "_MEIPASS", exe_dir)) / config_file)

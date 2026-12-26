@@ -122,9 +122,21 @@ class PiperTTS:
         return raw
 
     def _find_model(self) -> Optional[str]:
-        if not self.model_dir.exists():
-            return None
-        files = sorted(self.model_dir.rglob("*.onnx"))
+        search_dirs = [self.model_dir]
+        try:
+            import sys
+            if getattr(sys, "frozen", False):
+                search_dirs.append(Path(sys.executable).resolve().parent / "models" / "tts")
+                if getattr(sys, "_MEIPASS", None):
+                    search_dirs.append(Path(sys._MEIPASS) / "models" / "tts")
+        except Exception:
+            pass
+        files = []
+        for d in search_dirs:
+            try:
+                files.extend(sorted(d.rglob("*.onnx")))
+            except Exception:
+                continue
         if not files:
             return None
 

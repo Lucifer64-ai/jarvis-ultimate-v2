@@ -209,6 +209,7 @@ class QuietModeAndLazyLoadTests(unittest.TestCase):
         llama = LlamaCppIntegration.__new__(LlamaCppIntegration)
         llama.brain = b
         llama.logger = Mock()
+        import os
         import tempfile
         from pathlib import Path
         llama.model_path = "models/llm/nonexistent.gguf"
@@ -222,7 +223,12 @@ class QuietModeAndLazyLoadTests(unittest.TestCase):
         llama.last_load_seconds = None
         llama.conversation_history = []
         llama.max_history = 20
-        self.assertTrue(llama.is_ready() is False)  # файла нет
+        prev_cwd = os.getcwd()
+        os.chdir(tempfile.mkdtemp())  # изолированный cwd: в репо может лежать модель
+        try:
+            self.assertTrue(llama.is_ready() is False)  # файла нет
+        finally:
+            os.chdir(prev_cwd)
         out = llama.unload()
         self.assertEqual(out["status"], "ok")
         self.assertIsNone(llama.model)

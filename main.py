@@ -90,6 +90,14 @@ def main():
     print("=" * 50)
     print()
 
+    # В установленном exe (Program Files) писать в каталог установки нельзя —
+    # переключаемся на пользовательский рабочий каталог (LOCALAPPDATA\JARVIS Ultimate).
+    try:
+        from core.paths import prepare_home
+        prepare_home(verbose=True)
+    except Exception as e:
+        print(f"⚠️ Не удалось подготовить рабочий каталог: {e}")
+
     # Инициализация JARVIS
     brain = JarvisBrain()
 

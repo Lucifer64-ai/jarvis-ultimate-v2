@@ -75,15 +75,44 @@ class LlamaCppIntegration:
                 self.model_dir,
             )
 
+    def _search_roots(self) -> List[Path]:
+        """Где искать модель: cwd, каталог exe, встроенные данные (_MEIPASS)."""
+        roots = [Path.cwd(), self.model_dir]
+        try:
+            import sys
+            if getattr(sys, "frozen", False):
+                roots.insert(1, Path(sys.executable).resolve().parent)
+                if getattr(sys, "_MEIPASS", None):
+                    roots.insert(2, Path(sys._MEIPASS))
+        except Exception:
+            pass
+        return roots
+
     def _resolve_model(self) -> Optional[Path]:
+        candidates = []
         if self.model_path:
             p = Path(self.model_path)
-            if p.exists():
-                return p
-        if self.model_dir.exists():
-            files = sorted(self.model_dir.glob("*.gguf"))
-            if files:
-                return files[0]
+            candidates.append(p)
+            # относительный путь из config.json ищем и в корнях поиска
+            if not p.is_absolute():
+                for root in self._search_roots():
+                    candidates.append(root / p)
+        for c in candidates:
+            try:
+                if c.is_file():
+                    return c
+            except Exception:
+                pass
+        for root in self._search_roots():
+            try:
+                files = sorted((root / "models" / "llm").glob("*.gguf"))
+                if files:
+                    return files[0]
+                files = sorted(root.glob("*.gguf"))
+                if files:
+                    return files[0]
+            except Exception:
+                continue
         return None
 
     def _autotune(self, model_path: str):
