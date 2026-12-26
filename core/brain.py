@@ -753,10 +753,12 @@ class JarvisBrain:
             return self._handle_agent_voice_command(text_lower)
 
         # === Тихий/игровой режим (пауза фоновой нагрузки: LLM, HUD, мониторинг) ===
-        if any(w in text_lower for w in [
+        if "макрос" not in text_lower and any(w in text_lower for w in [
             "тихий режим", "тихого режим", "тихом режим", "режим тишины", "не мешай",
-            "пауза ии", "игровой профиль", "режим экономии", "тихий профиль",
-            "выключи тихий", "выйди из тихого", "обычный режим", "статус тих",
+            "пауза ии", "игровой профиль", "игровой режим", "режим игры",
+            "режим экономии", "тихий профиль", "выключи тихий", "выйди из тихого",
+            "выйди из игрового", "отключи игровой", "обычный режим", "статус тих",
+            "статус игрового",
         ]):
             return self._handle_quiet_mode_command(text_lower)
 
@@ -849,7 +851,7 @@ class JarvisBrain:
             return self.system_monitor.get_current_metrics()
 
         # Macro Automation — сценарии
-        if any(word in text_lower for word in ["макрос", "запусти макрос", "рабочее окружение", "игровой режим", "утренняя рутина", "режим концентрации"]):
+        if any(word in text_lower for word in ["макрос", "запусти макрос", "рабочее окружение", "утренняя рутина", "режим концентрации"]):
             if not self.macro_automation:
                 return {"status": "error", "message": "Макро-автоматизация недоступна"}
             if any(w in text_lower for w in ["список", "какие"]):
@@ -1001,24 +1003,28 @@ class JarvisBrain:
         return self.set_quiet_mode(True)
 
     def set_quiet_mode(self, enabled: bool) -> Dict:
-        """Включить/выключить тихий (игровой) режим.
+        """Игровой (экономичный) режим — JARVIS остаётся на связи, но «легче».
 
-        Пауза фоновой нагрузки:
-        - LLM выгружается из RAM (если не отвечает прямо сейчас);
-        - агент, HUD, мониторинг, проактивные задачи, распознавание речи — стоп;
-        - потоки LLM ограничиваются значением gaming.n_threads.
-        Выход из режима возвращает всё обратно.
+        В отличие от полного отключения:
+        - LLM НЕ выгружается: работает с уменьшенными потоками/контекстом
+          (или переключается на `gaming_mode.small_model_path`, если задана);
+        - голосовое распознавание и HUD остаются доступны (можно общаться);
+        - останавливаются только тяжёлые фоновые задачи (мониторинг, проактивные
+          уведомления, ИИ-агент), если это включено в конфиге.
+        Выход из режима возвращает обычный профиль.
         """
         cfg = self.config.get("gaming_mode", {}) or {}
         if enabled and getattr(self, "quiet_mode", False):
-            return {"status": "ok", "message": "Тихий режим уже включён"}
+            return {"status": "ok", "message": "Игровой режим уже включён"}
 
         paused: list = []
         resumed: list = []
+        router = getattr(self, "llm_router", None)
+        llama = getattr(router, "llama_cpp", None) if router else None
 
         if enabled:
             self.quiet_mode = True
-            # Агент
+            # Агент (тяжёлый цикл скриншотов/кликов) — стоп
             try:
                 if getattr(self, "game_agent", None) and self.game_agent.running:
                     self.game_agent.stop()
@@ -1033,7 +1039,7 @@ class JarvisBrain:
                         paused.append("system_monitor")
                 except Exception:
                     pass
-            # Проактивный ассистент
+            # Проактивные уведомления/доклады
             if cfg.get("pause_proactive", True):
                 try:
                     if getattr(self, "proactive_assistant", None):
@@ -1041,43 +1047,58 @@ class JarvisBrain:
                         paused.append("proactive_assistant")
                 except Exception:
                     pass
-            # Голосовое распознавание
-            if cfg.get("pause_voice", True):
+            # Голос: по умолчанию НЕ отключаем, чтобы можно было говорить с Джарвисом
+            if cfg.get("pause_voice", False):
                 try:
                     if getattr(self, "voice_recognizer", None):
                         self.voice_recognizer.stop_listening()
                         paused.append("voice_recognizer")
                 except Exception:
                     pass
-            # HUD
-            if cfg.get("pause_hud", True):
+            # HUD: по умолчанию оставляем (лёгкий), отключается явно
+            if cfg.get("pause_hud", False):
                 try:
                     if getattr(self, "holographic_hud", None):
                         self.holographic_hud.stop()
                         paused.append("holographic_hud")
                 except Exception:
                     pass
-            # Локальная LLM — выгружаем из RAM, чтобы освободить память
-            if cfg.get("unload_llm", True):
-                try:
-                    router = getattr(self, "llm_router", None)
-                    llama = getattr(router, "llama_cpp", None) if router else None
-                    if llama is not None and hasattr(llama, "unload"):
+
+            if llama is not None:
+                if cfg.get("unload_llm", False):
+                    # Явно выбран полный «тихий» режим — выгружаем модель
+                    try:
                         llama.unload()
                         paused.append("llm")
-                except Exception:
-                    pass
-            self._apply_quiet_threads(True, cfg)
+                    except Exception:
+                        pass
+                elif hasattr(llama, "enter_reduced_mode"):
+                    # Экономичный профиль: меньше потоков/контекст/модель поменьше
+                    try:
+                        profile = llama.enter_reduced_mode(cfg)
+                        return {
+                            "status": "ok",
+                            "message": "Игровой режим включён: Джарвис работает в лёгком профиле"
+                                       + (f" ({', '.join(paused)})" if paused else ""),
+                            "paused": paused,
+                            "llm": profile,
+                        }
+                    except Exception:
+                        pass
             return {
                 "status": "ok",
-                "message": "Тихий (игровой) режим включён: фоновая нагрузка приостановлена"
+                "message": "Игровой режим включён: фоновая нагрузка снижена"
                            + (f" ({', '.join(paused)})" if paused else ""),
                 "paused": paused,
             }
 
         # выключение
         self.quiet_mode = False
-        self._apply_quiet_threads(False, cfg)
+        if llama is not None and hasattr(llama, "exit_reduced_mode"):
+            try:
+                llama.exit_reduced_mode()
+            except Exception:
+                pass
         if cfg.get("pause_system_monitor", True):
             try:
                 if getattr(self, "system_monitor", None):
@@ -1092,7 +1113,7 @@ class JarvisBrain:
                     resumed.append("proactive_assistant")
             except Exception:
                 pass
-        if cfg.get("pause_voice", True):
+        if cfg.get("pause_voice", False):
             try:
                 if getattr(self, "voice_recognizer", None):
                     self.voice_recognizer.start_listening()
@@ -1101,7 +1122,7 @@ class JarvisBrain:
                 pass
         return {
             "status": "ok",
-            "message": "Тихий режим выключен: фоновая нагрузка возобновлена"
+            "message": "Обычный режим: фоновая нагрузка возобновлена"
                        + (f" ({', '.join(resumed)})" if resumed else ""),
             "resumed": resumed,
         }

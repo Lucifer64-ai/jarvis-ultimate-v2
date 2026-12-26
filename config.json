@@ -221,10 +221,13 @@
   "gaming_mode": {
     "enabled": false,
     "n_threads": 6,
-    "unload_llm": true,
-    "pause_hud": true,
+    "n_ctx": 2048,
+    "small_model_path": "",
+    "short_history": 6,
+    "unload_llm": false,
+    "pause_hud": false,
     "pause_system_monitor": true,
     "pause_proactive": true,
-    "pause_voice": true
+    "pause_voice": false
   }
 }

@@ -91,6 +91,9 @@ class LlamaCppIntegration:
 
     def _autotune(self, model_path: str):
         """Подобрать потоки/слои GPU/контекст под железо, если не задано вручную."""
+        if getattr(self, "_gaming_saved", None):
+            # Экономичный профиль активен: не перетирать его настройки
+            return
         try:
             from ai import hardware_profile as hp
         except Exception:
@@ -142,6 +145,91 @@ class LlamaCppIntegration:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модели: {e}")
             return False
+
+    # ---------------------------------------------------- экономичный профиль
+    def enter_reduced_mode(self, cfg: Optional[Dict] = None) -> Dict:
+        """Экономичный (игровой) профиль: остаёмся на связи, но грузим меньше.
+
+        - потоки уменьшаются (`n_threads`);
+        - контекст сокращается (`n_ctx`), история — короче;
+        - если задана `model_path` модели поменьше — переключаемся на неё;
+        - модель НЕ выгружается (если `unload_llm` не true) — Джарвис продолжает
+          отвечать, просто медленнее и «легче».
+        """
+        cfg = cfg or {}
+        if not getattr(self, "_gaming_saved", None):
+            self._gaming_saved = {
+                "n_threads": self.n_threads,
+                "n_ctx": self.n_ctx,
+                "model_path": self.model_path,
+                "max_history": getattr(self, "max_history", 20),
+            }
+        needs_reload = False
+
+        threads = cfg.get("n_threads")
+        if threads:
+            try:
+                self.n_threads = int(threads)
+            except Exception:
+                pass
+
+        n_ctx = cfg.get("n_ctx")
+        if n_ctx:
+            try:
+                self.n_ctx = int(n_ctx)
+            except Exception:
+                pass
+
+        small_model = cfg.get("small_model_path") or cfg.get("small_model")
+        if small_model:
+            small = Path(small_model)
+            if not small.is_absolute():
+                small = self.model_dir / small_model
+            if small.exists():
+                if self.model is not None and Path(self.model_path) != small:
+                    needs_reload = True
+                self.model_path = str(small)
+
+        if cfg.get("short_history"):
+            self.max_history = int(cfg.get("short_history"))
+
+        # Применяем смену контекста/модели: проще перезагрузить модель
+        if self.model is not None and (needs_reload or n_ctx):
+            old_path = self.model_path
+            self.unload()
+            self._load_model(old_path)
+        return {
+            "status": "ok",
+            "message": "Экономичный профиль LLM включён",
+            "n_threads": self.n_threads,
+            "n_ctx": self.n_ctx,
+            "model": Path(self.model_path).name if self.model_path else None,
+        }
+
+    def exit_reduced_mode(self) -> Dict:
+        """Вернуть обычный профиль LLM."""
+        saved = getattr(self, "_gaming_saved", None)
+        if not saved:
+            return {"status": "ok", "message": "Обычный профиль LLM"}
+        cur = Path(self.model_path) if self.model_path else None
+        old = saved.get("model_path")
+        needs_reload = cur is not None and old and Path(old) != cur
+        self.n_threads = saved.get("n_threads")
+        self.n_ctx = saved.get("n_ctx")
+        self.model_path = old or self.model_path
+        if saved.get("max_history"):
+            self.max_history = saved["max_history"]
+        if needs_reload and self.model is not None:
+            self.unload()
+            self._load_model(self.model_path)
+        self._gaming_saved = None
+        return {
+            "status": "ok",
+            "message": "Обычный профиль LLM восстановлен",
+            "n_threads": self.n_threads,
+            "n_ctx": self.n_ctx,
+            "model": Path(self.model_path).name if self.model_path else None,
+        }
 
     def set_model(self, model_path: str) -> Dict:
         p = Path(model_path)

@@ -227,19 +227,15 @@ class QuietModeAndLazyLoadTests(unittest.TestCase):
         self.assertEqual(out["status"], "ok")
         self.assertIsNone(llama.model)
 
-    def test_quiet_mode_pauses_and_restores(self):
+    def _brain_for_quiet(self, cfg):
         b = JarvisBrain.__new__(JarvisBrain)
         b.logger = Mock()
         b.quiet_mode = False
         b.command_processor = None
         b.pending_destructive_action = None
-        cfg = Mock()
-        cfg.get.side_effect = lambda key, default=None: (
-            {"n_threads": 6, "unload_llm": True, "pause_system_monitor": True,
-             "pause_proactive": True, "pause_voice": True, "pause_hud": True}
-            if key == "gaming_mode" else default
-        )
-        b.config = cfg
+        cfg_obj = Mock()
+        cfg_obj.get.side_effect = lambda key, default=None: cfg if key == "gaming_mode" else default
+        b.config = cfg_obj
         b.system_monitor = Mock()
         b.proactive_assistant = Mock()
         b.voice_recognizer = Mock()
@@ -247,24 +243,48 @@ class QuietModeAndLazyLoadTests(unittest.TestCase):
         b.game_agent = Mock(running=False)
         llama = Mock()
         llama.n_threads = 16
+        llama.n_ctx = 8192
+        llama.enter_reduced_mode.return_value = {"status": "ok", "n_threads": 6, "n_ctx": 2048}
         b.llm_router = Mock(llama_cpp=llama)
+        return b, llama
+
+    def test_gaming_mode_soft_keeps_jarvis_interactive(self):
+        cfg = {"n_threads": 6, "n_ctx": 2048, "unload_llm": False,
+               "pause_system_monitor": True, "pause_proactive": True,
+               "pause_voice": False, "pause_hud": False}
+        b, llama = self._brain_for_quiet(cfg)
 
         res = b.set_quiet_mode(True)
         self.assertEqual(res["status"], "ok")
         self.assertTrue(b.quiet_mode)
+        # тяжёлый фон остановлен
         b.system_monitor.stop.assert_called_once()
         b.proactive_assistant.stop.assert_called_once()
-        b.voice_recognizer.stop_listening.assert_called_once()
-        b.holographic_hud.stop.assert_called_once()
-        llama.unload.assert_called_once()
-        self.assertEqual(llama.n_threads, 6)
+        # взаимодействие сохранено: голос, HUD и LLM не выключены/не выгружены
+        b.voice_recognizer.stop_listening.assert_not_called()
+        b.holographic_hud.stop.assert_not_called()
+        llama.unload.assert_not_called()
+        # LLM в экономном профиле (меньше потоки/контекст)
+        llama.enter_reduced_mode.assert_called_once()
+        self.assertIn("llm", res)
 
         res = b.set_quiet_mode(False)
         self.assertFalse(b.quiet_mode)
         b.system_monitor.start.assert_called_once()
         b.proactive_assistant.start.assert_called_once()
+        llama.exit_reduced_mode.assert_called_once()
+
+    def test_gaming_mode_legacy_full_quiet_flags(self):
+        cfg = {"n_threads": 6, "unload_llm": True, "pause_system_monitor": True,
+               "pause_proactive": True, "pause_voice": True, "pause_hud": True}
+        b, llama = self._brain_for_quiet(cfg)
+        res = b.set_quiet_mode(True)
+        self.assertTrue(b.quiet_mode)
+        b.voice_recognizer.stop_listening.assert_called_once()
+        b.holographic_hud.stop.assert_called_once()
+        llama.unload.assert_called_once()
+        b.set_quiet_mode(False)
         b.voice_recognizer.start_listening.assert_called_once()
-        self.assertEqual(llama.n_threads, 16)
 
 
 if __name__ == "__main__":
