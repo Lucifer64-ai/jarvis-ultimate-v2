@@ -364,7 +364,19 @@ def main():
     parser = argparse.ArgumentParser(description="JARVIS setup models")
     parser.add_argument("--llm", default=None,
                         help="Модель LLM: qwen2.5-0.5b | 1.5b | 7b | 14b | 32b")
+    parser.add_argument("--llm-only", action="store_true",
+                        help="Скачать только локальную LLM (для сборки/CI)")
+    parser.add_argument("--tts-only", action="store_true",
+                        help="Скачать только голоса Piper (для сборки/CI)")
     args = parser.parse_args()
+
+    if args.llm_only or args.tts_only:
+        ok = True
+        if args.llm_only:
+            ok = setup_llm(args.llm) and ok
+        if args.tts_only:
+            ok = setup_tts() and ok
+        return ok
 
     print("\n" + "=" * 60)
     print("🤖 JARVIS - НАСТРОЙКА МОДЕЛЕЙ И МИКРОФОНА")

@@ -7,6 +7,17 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      llm_model:
+        description: 'Какую GGUF-модель включить в сборку'
+        type: choice
+        default: 'qwen2.5-7b'
+        options:
+          - qwen2.5-0.5b
+          - qwen2.5-1.5b
+          - qwen2.5-7b
+          - qwen2.5-14b
+          - qwen2.5-32b
 
 jobs:
   build:
@@ -46,10 +57,14 @@ jobs:
         shell: pwsh
 
       - name: Download local LLM (GGUF)
-        run: |
-          New-Item -ItemType Directory -Force -Path models\llm | Out-Null
-          Invoke-WebRequest -Uri "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf" -OutFile "models\llm\qwen2.5-0.5b-instruct-q4_k_m.gguf"
         shell: pwsh
+        env:
+          LLM_MODEL: ${{ inputs.llm_model || 'qwen2.5-7b' }}
+        run: |
+          python scripts/setup_models.py --llm-only --llm "$env:LLM_MODEL"
+          # config.json указывает на скачанную модель (она попадёт в exe и установщик)
+          python -c "import json,os; p='config.json'; c=json.load(open(p,encoding='utf-8')); c['ai']['llama_cpp']['model_path']='models/llm/'+os.environ['LLM_MODEL']+'-instruct-q4_k_m.gguf'; json.dump(c, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
+          Get-ChildItem models\llm | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 
       - name: Build EXE with PyInstaller
         run: |

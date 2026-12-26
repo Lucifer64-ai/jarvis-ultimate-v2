@@ -139,7 +139,10 @@ python main.py
 - `ai.provider` — `local` (по умолчанию, офлайн через llama.cpp), `ollama`, `openai`
 - `ai.llama_cpp.model_path` — путь к GGUF-модели; при `n_gpu_layers: "auto"` и
   `n_threads: "auto"` слои GPU/потоки подбираются под железо (`ai/hardware_profile.py`)
-- `ai.llama_cpp.max_ram_gb` — бюджет RAM под модель; `python scripts/setup_models.py --llm qwen2.5-14b`
+- В собранном установщике/приложении модель **уже включена** (в `_internal/models/llm`);
+  модель для сборки выбирается при ручном запуске workflow `Build JARVIS Installer`
+  (параметр `llm_model`, по умолчанию `qwen2.5-7b`, ~4.7 ГБ). Отдельно скачивать не нужно.
+- `ai.llama_cpp.max_ram_gb` — бюджет RAM под модель; `python scripts/setup_models.py --llm qwen2.5-14b` (для ручной установки)
 - `ai.llama_cpp.cpu_only: true` — не использовать VRAM вообще (0 слоёв на GPU, видеокарта остаётся
   свободной; модель считает CPU i7-14700). Уберите/поставьте `false` для ускорения на GPU.
 - `ai.llama_cpp.lazy_load: true` — модель не висит в RAM постоянно, грузится при первом запросе.
