@@ -4,7 +4,8 @@ block_cipher = None
 
 # Assets (иконки и ресурсы) — опциональны
 import os
-SPEC_DIR = os.path.dirname(os.path.abspath(SPECPATH))
+# SPECPATH — уже каталог, в котором лежит spec-файл (build/); не берём dirname ещё раз
+SPEC_DIR = os.path.abspath(SPECPATH)
 ROOT_DIR = os.path.abspath(os.path.join(SPEC_DIR, '..'))
 assets_dir = os.path.join(ROOT_DIR, 'assets')
 
