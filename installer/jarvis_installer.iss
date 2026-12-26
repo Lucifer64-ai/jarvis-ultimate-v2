@@ -129,8 +129,9 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'JARVIS Ultimate');
-    RegDeleteKey(HKCR, 'JARVIS.File');
-    RegDeleteKey(HKCR, '.jarvis');
+    RegDeleteKeyIncludingSubkeys(HKCR, 'JARVIS.File');
+    RegDeleteValue(HKCR, '.jarvis', '');
+    RegDeleteKeyIfEmpty(HKCR, '.jarvis');
   end;
 end;
 
