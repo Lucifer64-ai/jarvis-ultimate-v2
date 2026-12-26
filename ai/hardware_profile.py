@@ -24,31 +24,31 @@ except ImportError:
 MODEL_CATALOG: Dict[str, Dict] = {
     "qwen2.5-0.5b": {
         "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
         "size_gb": 0.49,
         "label": "Qwen2.5-0.5B (очень лёгкая, для слабых ПК)",
     },
     "qwen2.5-1.5b": {
         "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-        "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
         "size_gb": 1.0,
         "label": "Qwen2.5-1.5B (быстрая, лёгкая)",
     },
     "qwen2.5-7b": {
         "file": "qwen2.5-7b-instruct-q4_k_m.gguf",
-        "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
         "size_gb": 4.7,
         "label": "Qwen2.5-7B (целиком в 8 ГБ VRAM)",
     },
     "qwen2.5-14b": {
         "file": "qwen2.5-14b-instruct-q4_k_m.gguf",
-        "url": "https://huggingface.co/Qwen/Qwen2.5-14B-Instruct-GGUF/resolve/main/qwen2.5-14b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf",
         "size_gb": 9.0,
         "label": "Qwen2.5-14B (лучший баланс для RTX 4060 8GB + 20GB RAM)",
     },
     "qwen2.5-32b": {
         "file": "qwen2.5-32b-instruct-q4_k_m.gguf",
-        "url": "https://huggingface.co/Qwen/Qwen2.5-32B-Instruct-GGUF/resolve/main/qwen2.5-32b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/bartowski/Qwen2.5-32B-Instruct-GGUF/resolve/main/Qwen2.5-32B-Instruct-Q4_K_M.gguf",
         "size_gb": 19.8,
         "label": "Qwen2.5-32B (умная, в основном CPU, ~6-12 ток/с)",
     },

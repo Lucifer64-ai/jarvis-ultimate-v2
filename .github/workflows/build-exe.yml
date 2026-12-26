@@ -59,13 +59,13 @@ jobs:
       - name: Download local LLM (GGUF)
         shell: pwsh
         env:
-          LLM_MODEL: ${{ inputs.llm_model || 'qwen2.5-7b' }}
+          JARVIS_LLM_MODEL: ${{ inputs.llm_model || 'qwen2.5-7b' }}
           PYTHONUTF8: '1'
           PYTHONIOENCODING: 'utf-8'
         run: |
-          python scripts/setup_models.py --llm-only --llm "$env:LLM_MODEL"
+          python scripts/setup_models.py --llm-only
           # config.json указывает на скачанную модель (она попадёт в exe и установщик)
-          python -c "import json,os; p='config.json'; c=json.load(open(p,encoding='utf-8')); c['ai']['llama_cpp']['model_path']='models/llm/'+os.environ['LLM_MODEL']+'-instruct-q4_k_m.gguf'; json.dump(c, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
+          python -c "import json,os; p='config.json'; c=json.load(open(p,encoding='utf-8')); c['ai']['llama_cpp']['model_path']='models/llm/'+os.environ['JARVIS_LLM_MODEL']+'-instruct-q4_k_m.gguf'; json.dump(c, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
           Get-ChildItem models\llm | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 
       - name: Build EXE with PyInstaller

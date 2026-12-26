@@ -10,6 +10,12 @@ import zipfile
 import shutil
 from pathlib import Path
 
+# Запуск как `python scripts/setup_models.py`: корень проекта должен быть в sys.path,
+# иначе `from ai import hardware_profile` не найдётся (sys.path[0] = scripts/).
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 # Windows-консоль (cp1252) не умеет печатать эмодзи — переключаем вывод в UTF-8
 try:
     if hasattr(sys.stdout, "reconfigure"):
@@ -261,7 +267,11 @@ def setup_llm(model_key: str = None):
     models_dir = Path("models/llm")
     models_dir.mkdir(parents=True, exist_ok=True)
 
-    chosen = model_key
+    # модель можно передать аргументом --llm или переменной окружения JARVIS_LLM_MODEL
+    chosen = model_key or os.getenv("JARVIS_LLM_MODEL") or None
+    if chosen:
+        chosen = chosen.strip()
+    print(f"🎯 Выбор модели: {chosen or 'авто (по железу)'}")
     if not chosen and hp is not None:
         try:
             import json
@@ -276,25 +286,37 @@ def setup_llm(model_key: str = None):
         except Exception as e:
             print(f"⚠️  Не удалось подобрать модель по железу: {e}")
 
-    if chosen and hp is not None and chosen in hp.MODEL_CATALOG:
-        info = hp.MODEL_CATALOG[chosen]
-    elif hp is not None:
-        # ручное имя файла/ключ
-        if chosen:
-            for key, info in hp.MODEL_CATALOG.items():
-                if key == chosen or info["file"] == chosen:
-                    chosen = key
-                    break
-        if not chosen or chosen not in hp.MODEL_CATALOG:
-            chosen = "qwen2.5-7b" if hp.detect_ram_gb() >= 12 else "qwen2.5-0.5b"
-        info = hp.MODEL_CATALOG[chosen]
-    else:
-        chosen = "qwen2.5-0.5b"
-        info = {
-            "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-            "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-            "size_gb": 0.49,
+    if hp is None:
+        # fallback-каталог, если ai.hardware_profile недоступен
+        hp_catalog = {
+            "qwen2.5-0.5b": {"file": "qwen2.5-0.5b-instruct-q4_k_m.gguf", "url": "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf", "size_gb": 0.49},
+            "qwen2.5-1.5b": {"file": "qwen2.5-1.5b-instruct-q4_k_m.gguf", "url": "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf", "size_gb": 1.0},
+            "qwen2.5-7b": {"file": "qwen2.5-7b-instruct-q4_k_m.gguf", "url": "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf", "size_gb": 4.7},
+            "qwen2.5-14b": {"file": "qwen2.5-14b-instruct-q4_k_m.gguf", "url": "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf", "size_gb": 9.0},
+            "qwen2.5-32b": {"file": "qwen2.5-32b-instruct-q4_k_m.gguf", "url": "https://huggingface.co/bartowski/Qwen2.5-32B-Instruct-GGUF/resolve/main/Qwen2.5-32B-Instruct-Q4_K_M.gguf", "size_gb": 19.8},
         }
+    else:
+        hp_catalog = hp.MODEL_CATALOG
+
+    if chosen and chosen in hp_catalog:
+        info = hp_catalog[chosen]
+    elif chosen:
+        # ручное имя файла/ключ
+        matched = None
+        for key, meta in hp_catalog.items():
+            if key == chosen or meta["file"] == chosen:
+                matched = key
+                break
+        if matched:
+            chosen = matched
+            info = hp_catalog[chosen]
+        else:
+            print(f"⚠️  Модель '{chosen}' не найдена в каталоге, беру qwen2.5-7b")
+            chosen = "qwen2.5-7b"
+            info = hp_catalog[chosen]
+    else:
+        chosen = "qwen2.5-7b"
+        info = hp_catalog[chosen]
 
     target = models_dir / info["file"]
     if target.exists() and target.stat().st_size > 100_000_000:
