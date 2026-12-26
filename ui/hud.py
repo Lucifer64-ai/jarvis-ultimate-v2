@@ -1,5 +1,5 @@
 """
-HUD-интерфейс JARVIS в стиле Iron Man
+Компактный HUD-интерфейс J.A.R.V.I.S. (голографический стиль Джарвиса)
 """
 
 import tkinter as tk

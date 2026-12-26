@@ -1,106 +1,23 @@
 """
-JARVIS HUD Interface - стиль Iron Man
-Futuristic holographic display with PyQt5
+JARVIS HUD Interface — голографический интерфейс J.A.R.V.I.S. (PyQt5).
+Центральный элемент — круговая голограмма Джарвиса, не дуговой реактор.
 """
 
 import sys
 from typing import Dict, Optional
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QLabel, QGraphicsOpacityEffect)
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve, QRectF, QPointF
 from PyQt5.QtGui import QFont, QColor, QPainter, QPen, QBrush, QRadialGradient, QLinearGradient
 
+from ui.jarvis_hologram import JarvisHologramWidget
 
-class ArcReactorWidget(QWidget):
-    """Виджет дугового реактора (центральный элемент HUD)."""
+
+class ArcReactorWidget(JarvisHologramWidget):
+    """Совместимый алиас для голограммы J.A.R.V.I.S. (старое имя класса)."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(200, 200)
-        self.rotation = 0
-        self.pulse = 0
-        self.status = "IDLE"
-
-        # Таймер анимации
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._animate)
-        self.timer.start(50)
-
-    def _animate(self):
-        self.rotation = (self.rotation + 2) % 360
-        self.pulse = (self.pulse + 1) % 100
-        self.update()
-
-    def set_status(self, status: str):
-        self.status = status
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        center_x = self.width() // 2
-        center_y = self.height() // 2
-        radius = min(self.width(), self.height()) // 2 - 10
-
-        # Внешнее свечение
-        gradient = QRadialGradient(center_x, center_y, radius)
-        gradient.setColorAt(0, QColor(0, 191, 255, 100))
-        gradient.setColorAt(0.7, QColor(0, 191, 255, 50))
-        gradient.setColorAt(1, QColor(0, 191, 255, 0))
-
-        painter.setBrush(QBrush(gradient))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(center_x - radius, center_y - radius, radius * 2, radius * 2)
-
-        # Вращающиеся кольца
-        painter.save()
-        painter.translate(center_x, center_y)
-        painter.rotate(self.rotation)
-
-        # Внешнее кольцо
-        pen = QPen(QColor(0, 191, 255, 200))
-        pen.setWidth(3)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(-radius, -radius, radius * 2, radius * 2)
-
-        # Среднее кольцо (пунктирное)
-        pen.setStyle(Qt.DashLine)
-        pen.setWidth(2)
-        painter.setPen(pen)
-        painter.drawEllipse(-radius * 0.7, -radius * 0.7, radius * 1.4, radius * 1.4)
-
-        painter.restore()
-
-        # Внутреннее кольцо (вращается в обратную сторону)
-        painter.save()
-        painter.translate(center_x, center_y)
-        painter.rotate(-self.rotation * 1.5)
-
-        pen = QPen(QColor(0, 255, 255, 150))
-        pen.setWidth(2)
-        painter.setPen(pen)
-        painter.drawEllipse(-radius * 0.4, -radius * 0.4, radius * 0.8, radius * 0.8)
-
-        painter.restore()
-
-        # Центральный круг
-        center_gradient = QRadialGradient(center_x, center_y, radius * 0.3)
-        center_gradient.setColorAt(0, QColor(255, 255, 255, 200))
-        center_gradient.setColorAt(0.5, QColor(0, 191, 255, 150))
-        center_gradient.setColorAt(1, QColor(0, 191, 255, 50))
-
-        painter.setBrush(QBrush(center_gradient))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(center_x - radius * 0.3, center_y - radius * 0.3, 
-                           radius * 0.6, radius * 0.6)
-
-        # Статус текст
-        painter.setPen(QPen(QColor(0, 255, 255)))
-        font = QFont("Arial", 10, QFont.Bold)
-        painter.setFont(font)
-        painter.drawText(self.rect(), Qt.AlignCenter, self.status)
+        super().__init__(parent, size=240, show_status=True)
 
 
 class StatusPanel(QWidget):
@@ -217,7 +134,7 @@ class JarvisHUD(QMainWindow):
         left_panel.addStretch()
         main_layout.addLayout(left_panel)
 
-        # Центр - дуговой реактор
+        # Центр — голограмма J.A.R.V.I.S.
         center_panel = QVBoxLayout()
         center_panel.addStretch()
 

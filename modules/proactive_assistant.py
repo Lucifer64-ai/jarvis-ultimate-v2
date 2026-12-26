@@ -21,6 +21,12 @@ try:
 except ImportError:
     PSUTIL_AVAILABLE = False
 
+try:
+    from ai.jarvis_persona import phrase as _jarvis_phrase
+except Exception:
+    def _jarvis_phrase(key, **kwargs):
+        return ""
+
 
 class ProactiveAssistant:
     """Проактивный ассистент - инициативный помощник в стиле J.A.R.V.I.S."""
@@ -36,11 +42,14 @@ class ProactiveAssistant:
         self.system_alerts_enabled = config.get("system_alerts", True)
         self.reminders_enabled = config.get("reminders", True)
         self.morning_hour = config.get("morning_hour", 8)  # 8:00 по умолчанию
+        self.evening_hour = config.get("evening_hour", 22)  # вечерняя сводка
 
         # Состояние
         self.running = False
         self.monitor_thread: Optional[threading.Thread] = None
         self.last_morning_report_date: Optional[str] = None
+        self.last_evening_report_date: Optional[str] = None
+        self._alert_cooldown: Dict[str, float] = {}
 
         # Напоминания
         self.reminders: List[Dict] = []
@@ -117,6 +126,10 @@ class ProactiveAssistant:
                 # 1. Утренний доклад (один раз в день в указанное время)
                 if self.morning_report_enabled:
                     self._check_morning_report(now)
+
+                # 1b. Вечерняя сводка (один раз в день)
+                if self.morning_report_enabled and self.evening_hour:
+                    self._check_evening_report(now)
 
                 # 2. Проверка напоминаний
                 if self.reminders_enabled:
@@ -216,6 +229,42 @@ class ProactiveAssistant:
         except Exception as e:
             self.logger.error(f"Ошибка доставки утреннего доклада: {e}")
 
+    def _check_evening_report(self, now: datetime):
+        """Вечерняя сводка (один раз в день)."""
+        today_str = now.strftime("%Y-%m-%d")
+        if self.last_evening_report_date == today_str:
+            return
+        if now.hour != self.evening_hour or now.minute > 5:
+            return
+        self.last_evening_report_date = today_str
+        self._deliver_evening_report()
+
+    def _deliver_evening_report(self):
+        """Короткая вечерняя сводка в стиле Джарвиса."""
+        try:
+            parts = []
+            try:
+                from ai.jarvis_persona import phrase as _p
+                parts.append(_p("greeting_evening") or "Добрый вечер, Сэр.")
+            except Exception:
+                parts.append("Добрый вечер, Сэр.")
+            pending = [r for r in self.reminders if not r.get("triggered")]
+            if pending:
+                parts.append(f"На завтра активных напоминаний: {len(pending)}.")
+            if PSUTIL_AVAILABLE:
+                cpu = psutil.cpu_percent(interval=None)
+                ram = psutil.virtual_memory().percent
+                parts.append(f"Системы в норме: процессор {cpu:.0f}%, память {ram:.0f}%.")
+            parts.append("Система готова к работе. Чем могу помочь?")
+            text = " ".join(parts)
+            if hasattr(self.brain, 'voice_personality') and self.brain.voice_personality:
+                self.brain.voice_personality.speak_professional(text)
+            elif hasattr(self.brain, 'voice_speaker') and self.brain.voice_speaker:
+                self.brain.voice_speaker.speak(text)
+            self.logger.info("Вечерняя сводка доставлена")
+        except Exception as e:
+            self.logger.error(f"Ошибка вечерней сводки: {e}")
+
     def _check_reminders(self, now: datetime):
         """Проверка и срабатывание напоминаний."""
         now_str = now.strftime("%Y-%m-%d %H:%M")
@@ -252,33 +301,46 @@ class ProactiveAssistant:
 
         try:
             alerts = []
+            now_ts = time.time()
+            cooldown_sec = 600  # не повторять один и тот же алерт чаще 10 минут
+
+            def _ready(key: str) -> bool:
+                last = self._alert_cooldown.get(key, 0)
+                if now_ts - last < cooldown_sec:
+                    return False
+                self._alert_cooldown[key] = now_ts
+                return True
 
             # CPU
             cpu = psutil.cpu_percent(interval=1)
-            if cpu >= self.alert_thresholds["cpu_percent"]:
-                alerts.append(f"Внимание! Загрузка процессора превысила {self.alert_thresholds['cpu_percent']}% (сейчас {cpu:.0f}%)")
+            if cpu >= self.alert_thresholds["cpu_percent"] and _ready("cpu"):
+                alerts.append(_jarvis_phrase("high_load", cpu=cpu)
+                              or f"Сэр, нагрузка на процессор {cpu:.0f}%.")
 
             # RAM
             ram = psutil.virtual_memory().percent
-            if ram >= self.alert_thresholds["ram_percent"]:
-                alerts.append(f"Внимание! Использование оперативной памяти превысило {self.alert_thresholds['ram_percent']}% (сейчас {ram:.0f}%)")
+            if ram >= self.alert_thresholds["ram_percent"] and _ready("ram"):
+                alerts.append(_jarvis_phrase("ram_high", ram=ram)
+                              or f"Сэр, память занята на {ram:.0f}%.")
 
             # Диск
             disk = psutil.disk_usage(self._disk_path).percent
-            if disk >= self.alert_thresholds["disk_percent"]:
-                alerts.append(f"Внимание! Занято место на диске превысило {self.alert_thresholds['disk_percent']}% (сейчас {disk:.0f}%)")
+            if disk >= self.alert_thresholds["disk_percent"] and _ready("disk"):
+                alerts.append(_jarvis_phrase("disk_full", disk=disk)
+                              or f"Сэр, диск заполнен на {disk:.0f}%.")
 
             # Батарея (если ноутбук)
             try:
                 battery = psutil.sensors_battery()
-                if battery and not battery.power_plugged and battery.percent <= self.alert_thresholds["battery_low"]:
-                    alerts.append(f"Внимание! Заряд батареи низкий: {battery.percent}%")
+                if battery and not battery.power_plugged and battery.percent <= self.alert_thresholds["battery_low"] and _ready("battery"):
+                    alerts.append(_jarvis_phrase("low_battery", battery=int(battery.percent))
+                                  or f"Сэр, заряд батареи {battery.percent:.0f}%.")
             except Exception:
                 pass
 
             # Оповещаем о критических предупреждениях
             if alerts:
-                alert_text = ". ".join(alerts[:3])  # Не более 3 предупреждений за раз
+                alert_text = " ".join(alerts[:3])  # Не более 3 предупреждений за раз
                 if hasattr(self.brain, 'voice_personality') and self.brain.voice_personality:
                     self.brain.voice_personality.speak_urgent(alert_text)
                 elif hasattr(self.brain, 'voice_speaker') and self.brain.voice_speaker:

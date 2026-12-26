@@ -60,33 +60,69 @@ class AppLauncher:
         with open(self.apps_file, 'w', encoding='utf-8') as f:
             json.dump(self.apps, f, ensure_ascii=False, indent=2)
 
+    def _clean_app_name(self, app_name: str) -> str:
+        """Убрать из фразы команды лишние слова: «Джарвис, запусти программу браузер» → «браузер»."""
+        name = (app_name or "").lower().strip()
+        prefixes = (
+            "джарвис", "jarvis", "пожалуйста", "запусти", "открой", "включи",
+            "программу", "приложение", "игру",
+        )
+        changed = True
+        while changed:
+            changed = False
+            for p in prefixes:
+                if name == p:
+                    if p in ("программу", "приложение", "игру"):
+                        name = ""
+                    else:
+                        name = ""
+                    changed = True
+                elif name.startswith(p + " ") or name.startswith(p + ",") or name.startswith(p + ":") \
+                        or name.startswith(p + "."):
+                    name = name[len(p) + 1:].strip()
+                    changed = True
+        return name.strip(" ,.!?:")
+
     def launch(self, app_name: str) -> Dict:
         """Запуск приложения."""
         app_name_lower = app_name.lower().strip()
 
-        # Поиск в списке
+        target = None
         if app_name_lower in self.apps:
-            app_path = self.apps[app_name_lower]
+            target = app_name_lower
+        else:
+            cleaned = self._clean_app_name(app_name)
+            if cleaned in self.apps:
+                target = cleaned
+            elif cleaned:
+                # частичное совпадение: выбираем самое длинное совпадение
+                matches = [k for k in self.apps if k in cleaned or cleaned in k]
+                if matches:
+                    target = max(matches, key=len)
+
+        # Поиск в списке
+        if target:
+            app_path = self.apps[target]
 
             try:
                 # Если это URL
                 if app_path.startswith("http://") or app_path.startswith("https://"):
                     subprocess.Popen(["start", app_path], shell=True)
-                    return {"status": "ok", "message": f"Открываю {app_name}..."}
+                    return {"status": "ok", "message": f"Открываю {target}..."}
 
                 # Если это команда Windows
                 elif app_path.startswith("ms-"):
                     subprocess.Popen(["start", app_path], shell=True)
-                    return {"status": "ok", "message": f"Открываю {app_name}..."}
+                    return {"status": "ok", "message": f"Открываю {target}..."}
 
                 # Если это exe файл
                 else:
                     subprocess.Popen(app_path, shell=True)
-                    return {"status": "ok", "message": f"Запускаю {app_name}..."}
+                    return {"status": "ok", "message": f"Запускаю {target}..."}
 
             except Exception as e:
-                self.logger.error(f"Ошибка запуска {app_name}: {e}")
-                return {"status": "error", "message": f"Не удалось запустить {app_name}: {e}"}
+                self.logger.error(f"Ошибка запуска {target}: {e}")
+                return {"status": "error", "message": f"Не удалось запустить {target}: {e}"}
 
         return {"status": "error", "message": f"Приложение '{app_name}' не найдено. Скажите 'добавь приложение {app_name}'"}
 

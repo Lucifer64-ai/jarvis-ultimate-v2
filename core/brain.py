@@ -10,6 +10,15 @@ from core.plugin_manager import PluginManager
 from agents.agent_manager import AgentManager
 from agents.file_saver import get_file_saver
 
+try:
+    from ai.jarvis_persona import phrase as _jarvis_phrase, greeting_by_hour as _jarvis_greeting
+except Exception:  # pragma: no cover
+    def _jarvis_phrase(key: str, **kwargs) -> str:
+        return ""
+
+    def _jarvis_greeting(hour: int) -> str:
+        return "Добрый день, Сэр."
+
 
 class JarvisBrain:
     """Главный контроллер и обработка команд JARVIS."""
@@ -53,12 +62,25 @@ class JarvisBrain:
         self.user_memory = None
         self.holographic_hud = None
 
+        # AI агенты/обучение
+        self.game_agent = None
+        self.vision = None
+
+        # Мобильное подключение / задачи
+        self.ws_server = None
+        try:
+            from core.task_store import get_task_store
+            self.task_store = get_task_store()
+        except Exception:
+            self.task_store = None
+
         # Voice Personality
         self.voice_personality = None
 
         self.modules = {}
         self.running = False
         self.pending_destructive_action = None
+        self.quiet_mode = False
         self.gui_enabled = self.config.get("ui.hud_enabled", True)
         self.logger.info("JARVIS Brain инициализирован")
         self._init_modules()
@@ -220,11 +242,18 @@ class JarvisBrain:
             self.logger.error(f"Ошибка загрузки LLM Router: {e}")
             self.llm_router = None
 
-        # Инициализация HUD
+        # Инициализация HUD (PyQt QWidget нельзя создавать до QApplication)
         try:
-            from hud.jarvis_hud import JarvisHUD
-            self.hud = JarvisHUD(self)
-            self.logger.info("Модуль HUD загружен")
+            from PyQt5.QtWidgets import QApplication as _QApplication
+            if _QApplication.instance() is None:
+                self.hud = None
+                self.logger.info("HUD: QApplication ещё не создан, HUD будет создан в GUI-потоке")
+            else:
+                from hud.jarvis_hud import JarvisHUD
+                self.hud = JarvisHUD(self)
+                self.logger.info("Модуль HUD загружен")
+        except ImportError:
+            self.hud = None
         except Exception as e:
             self.logger.error(f"Ошибка загрузки HUD: {e}")
             self.hud = None
@@ -318,6 +347,72 @@ class JarvisBrain:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модуля System Control: {e}")
             self.system_control = None
+
+        # Desktop Control (громкость, сворачивание окон, горячие клавиши)
+        try:
+            from modules.desktop_control import DesktopControlModule
+            self.desktop_control = DesktopControlModule(self)
+            self.logger.info("Модуль Desktop Control загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля Desktop Control: {e}")
+            self.desktop_control = None
+
+        # System Module (питание/блокировка через голосовые команды)
+        try:
+            from modules.system import SystemModule
+            self.system_module = SystemModule(self)
+            self.logger.info("Модуль System загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля System: {e}")
+            self.system_module = None
+
+        # Vision Module (анализ экрана через мультимодальную модель)
+        try:
+            from ai.vision import VisionModule
+            api_key = (
+                self.config.openai_api_key
+                or self.config.get_env("OPENAI_API_KEY")
+                or self.config.get("ai.api_key", "")
+                or ""
+            )
+            self.vision = VisionModule(
+                api_key=api_key,
+                model=self.config.get("ai.vision_model", "gpt-4o-mini"),
+            )
+            self.logger.info("Модуль Vision загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки модуля Vision: {e}")
+            self.vision = None
+
+        # AI Game / Desktop Agent (следит за экраном, управляет мышью/клавиатурой)
+        try:
+            from ai.game_agent import GameAgent
+            self.game_agent = GameAgent(self)
+            self.logger.info("Модуль AI Game Agent загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки AI Game Agent: {e}")
+            self.game_agent = None
+
+        # Learning Manager (координация обучающихся модулей)
+        try:
+            from ai.learning_manager import LearningManager
+            self.learning_manager = LearningManager(self)
+            self.logger.info("Модуль Learning Manager загружен")
+        except Exception as e:
+            self.logger.error(f"Ошибка загрузки Learning Manager: {e}")
+            self.learning_manager = None
+
+        # Реестр модулей для voice/commands.py и статуса
+        self.modules = {
+            "system": self.system_module,
+            "desktop_control": self.desktop_control,
+            "network": self.network_manager,
+            "process": self.process_manager,
+            "app_launcher": self.app_launcher,
+            "clean_desktop": self.clean_desktop,
+            "smart_home": self.smart_home,
+        }
+
     def _init_voice(self):
         """Инициализация голосовых модулей."""
         # Voice Speaker (синтез речи)
@@ -361,8 +456,22 @@ class JarvisBrain:
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
         self.logger.info(f"Команда распознана: {text} -> {result}")
-        if self.voice_speaker and result.get("message"):
-            self.voice_speaker.speak(result.get("message"))
+        if isinstance(result, dict) and result.get("message"):
+            self.speak(result.get("message"))
+
+    def speak(self, text: str):
+        """Озвучить ответ J.A.R.V.I.S. (если голос включён в конфиге)."""
+        if not text:
+            return
+        if not self.config.get("voice.enabled", True):
+            return
+        speaker = getattr(self, "voice_speaker", None)
+        if speaker is None:
+            return
+        try:
+            speaker.speak(str(text))
+        except Exception as e:
+            self.logger.debug(f"Озвучка недоступна: {e}")
 
     def execute_action(self, action: str) -> Dict:
         """Выполнение действия по имени (для CommandProcessor)."""
@@ -376,17 +485,26 @@ class JarvisBrain:
 
         # Маршрутизация к модулям
         if module_name == "system":
-            if self.windows_integration:
-                method = getattr(self.windows_integration, method_name, None)
-                if method:
-                    return method()
+            for candidate in (
+                getattr(self, "system_control", None),
+                getattr(self, "system_module", None),
+                getattr(self, "windows_integration", None),
+            ):
+                if candidate:
+                    method = getattr(candidate, method_name, None)
+                    if callable(method):
+                        return method()
             return {"status": "error", "message": "Модуль system недоступен"}
 
         elif module_name == "desktop":
-            if self.clean_desktop:
-                method = getattr(self.clean_desktop, method_name, None)
-                if method:
-                    return method()
+            for candidate in (
+                getattr(self, "desktop_control", None),
+                self.clean_desktop,
+            ):
+                if candidate:
+                    method = getattr(candidate, method_name, None)
+                    if callable(method):
+                        return method()
             return {"status": "error", "message": "Модуль desktop недоступен"}
 
         elif module_name == "voice":
@@ -414,11 +532,11 @@ class JarvisBrain:
         elif module_name == "app":
             if self.app_launcher:
                 if method_name == "open_notepad":
-                    return self.app_launcher.launch("блокнот")
+                    return self._launch_app_with_report("блокнот")
                 elif method_name == "open_calculator":
-                    return self.app_launcher.launch("калькулятор")
+                    return self._launch_app_with_report("калькулятор")
                 elif method_name == "open_browser":
-                    return self.app_launcher.launch("браузер")
+                    return self._launch_app_with_report("браузер")
             return {"status": "error", "message": "Модуль app недоступен"}
 
         elif module_name == "process":
@@ -583,6 +701,8 @@ class JarvisBrain:
                 result = self._handle_system_control_commands(action)
                 self._write_audit_log("confirmed", action, result)
                 return result or {"status": "error", "message": "Ожидаемое действие недоступно"}
+            if self.game_agent and self.game_agent._pending_task:
+                return self.game_agent.confirm_pending()
             return {"status": "error", "message": "Нет команды, ожидающей подтверждения"}
 
         if text_lower in ("отмена", "отменить", "нет"):
@@ -590,10 +710,153 @@ class JarvisBrain:
                 self.pending_destructive_action = None
                 self._write_audit_log("cancelled", text_lower, {"status": "ok"})
                 return {"status": "ok", "message": "Опасное действие отменено"}
+            if self.game_agent and self.game_agent._pending_task:
+                return self.game_agent.cancel_pending()
+            if self.game_agent and self.game_agent.running:
+                return self.game_agent.stop()
 
         if self.hud:
             self.hud.set_status("PROCESSING")
             self.hud.set_voice_active(True)
+
+        # Сохраняем запрос в TaskStore (постоянная история задач/запросов)
+        task = None
+        try:
+            if getattr(self, "task_store", None) is not None:
+                task = self.task_store.add(text, source="text", status="pending")
+        except Exception:
+            task = None
+
+        result = self._process_command_inner(text, text_lower)
+        if self.hud:
+            self.hud.set_status("IDLE")
+            self.hud.set_voice_active(False)
+
+        # Обновляем задачу результатом
+        try:
+            if task and getattr(self, "task_store", None) is not None:
+                status = result.get("status", "ok") if isinstance(result, dict) else "ok"
+                self.task_store.update(
+                    task["id"],
+                    status=status,
+                    message=(result.get("message") if isinstance(result, dict) else str(result)),
+                    result=result if isinstance(result, dict) else {"value": str(result)},
+                    meta={"task": text},
+                )
+        except Exception:
+            pass
+
+        # Обучение: фиксируем команду в истории для анализа паттернов
+        try:
+            lm = getattr(self, "learning_manager", None)
+            if lm and getattr(lm, "user_profile", None):
+                lm.user_profile.log_command(text)
+                lm.user_profile.update_activity()
+        except Exception as e:
+            self.logger.debug(f"Не удалось записать команду в историю обучения: {e}")
+        return result
+
+    def _handle_tasks_command(self) -> Dict:
+        """Показать последние сохранённые запросы/задачи."""
+        store = getattr(self, "task_store", None)
+        if store is None:
+            return {"status": "error", "message": "Хранилище задач недоступно"}
+        tasks = store.list(limit=10)
+        if not tasks:
+            return {"status": "ok", "message": "Журнал задач пуст, Сэр."}
+        lines = []
+        for t in tasks:
+            status = t.get("status", "?")
+            mark = "✓" if status == "ok" else ("✗" if status == "error" else "…")
+            lines.append(f"{mark} {t.get('created_at', '')[:16].replace('T', ' ')} — {t.get('request', '')}")
+        return {"status": "ok", "message": "Последние запросы, Сэр:\n" + "\n".join(lines),
+                "tasks": tasks, "stats": store.stats()}
+
+    def _try_early_app_launch(self, text_lower: str):
+        """Если фраза — «запусти/открой <известное приложение>», запустить сразу
+        (до делегирования агентам) и вернуть доклад на телефон."""
+        if not getattr(self, "app_launcher", None):
+            return None
+        low = text_lower.strip()
+        if not any(low.startswith(p) or f" {p} " in f" {low} " for p in ("запусти", "открой")):
+            return None
+        # Не перехватывать специальные команды
+        for skip in ("env", "переменные окружения", "худа", "голограмм", "настройк", "терминал"):
+            if skip in low:
+                return None
+        cleaned = self.app_launcher._clean_app_name(low)
+        apps = getattr(self.app_launcher, "apps", {})
+        if cleaned in apps or any(k in cleaned for k in apps if len(k) >= 3):
+            return self._launch_app_with_report(low)
+        return None
+
+    def _launch_app_with_report(self, text_lower: str) -> Dict:
+        """Запустить приложение по команде и отправить доклад на телефон."""
+        try:
+            app_name = self.app_launcher._clean_app_name(text_lower) or text_lower.strip()
+        except Exception:
+            app_name = text_lower.strip()
+        result = self.app_launcher.launch(text_lower)
+        try:
+            ok = isinstance(result, dict) and result.get("status") == "ok"
+            if ok:
+                msg = result.get("message") or f"Запущено: {app_name}"
+                result["launch_report"] = {"app": app_name, "launched": True, "message": msg}
+                self.notify_phone(
+                    "J.A.R.V.I.S.",
+                    f"Сэр, {app_name} запущено. {msg}".strip(),
+                    kind="launch",
+                    data={"app": app_name, "message": msg},
+                )
+            else:
+                err = result.get("message", "не удалось запустить") if isinstance(result, dict) else str(result)
+                self.notify_phone(
+                    "J.A.R.V.I.S.",
+                    f"Сэр, не удалось запустить «{app_name}»: {err}",
+                    kind="error",
+                    data={"app": app_name, "error": err},
+                )
+        except Exception as e:
+            self.logger.debug(f"launch report fail: {e}")
+        return result
+
+    def notify_phone(self, title: str, message: str, kind: str = "info",
+                     data: Optional[Dict] = None) -> Dict:
+        """Отправить push-уведомление (доклад) на телефон, если он подключён."""
+        ws = getattr(self, "ws_server", None)
+        if ws is None:
+            return {"status": "skipped", "reason": "websocket сервер не запущен"}
+        try:
+            return ws.push_notification(title, message, kind=kind, data=data or {})
+        except Exception as e:
+            self.logger.debug(f"notify_phone fail: {e}")
+            return {"status": "error", "message": str(e)}
+
+    def _handle_destructive_request(self, text: str, text_lower: str):
+        """Если команда опасная — вернуть запрос подтверждения, иначе None."""
+        destructive_phrases = (
+            "выключи компьютер", "выключи пк", "заверши работу",
+            "перезагрузи компьютер", "перезагрузи пк", "рестарт",
+            "спящий режим", "гибернация", "выход из системы",
+            "убеди процесс", "закрой процесс", "уничтожь процесс",
+            "удали файл",
+        )
+        if any(phrase in text_lower for phrase in destructive_phrases):
+            self.pending_destructive_action = text_lower
+            self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
+            return {
+                "status": "confirmation_required",
+                "message": "Это опасное действие, Сэр. Скажите «подтвердить» для выполнения или «отмена».",
+            }
+        return None
+
+    def _process_command_inner(self, text: str, text_lower: str) -> Dict:
+        """Внутренняя обработка команды (без обновления статуса HUD)."""
+        # Опасные действия требуют подтверждения ДО любых обработчиков
+        # (CommandProcessor тоже умеет вызывать system.shutdown).
+        confirmation = self._handle_destructive_request(text, text_lower)
+        if confirmation is not None:
+            return confirmation
 
         # Сначала пробуем CommandProcessor (с ML)
         if self.command_processor:
@@ -601,16 +864,61 @@ class JarvisBrain:
             if result.get("status") != "unknown":
                 return result
 
+        # История запросов/задач (TaskStore)
+        if any(p in text_lower for p in ["мои задачи", "список задач", "последние запросы",
+                                          "что я просил", "история запросов", "журнал задач"]):
+            return self._handle_tasks_command()
+
         # Обработка команд управления агентами
         if any(phrase in text_lower for phrase in ["какие агенты", "список агентов", "история задач", "возможности агента", "статус агента"]):
             return self._handle_agent_voice_command(text_lower)
+
+        # === Ранний запуск программ: «Джарвис, запусти программу браузер» ===
+        early_launch = self._try_early_app_launch(text_lower)
+        if early_launch is not None:
+            return early_launch
+
+        # === Тихий/игровой режим (пауза фоновой нагрузки: LLM, HUD, мониторинг) ===
+        if "макрос" not in text_lower and any(w in text_lower for w in [
+            "тихий режим", "тихого режим", "тихом режим", "режим тишины", "не мешай",
+            "пауза ии", "игровой профиль", "игровой режим", "режим игры",
+            "режим экономии", "тихий профиль", "выключи тихий", "выйди из тихого",
+            "выйди из игрового", "отключи игровой", "обычный режим", "статус тих",
+            "статус игрового",
+        ]):
+            return self._handle_quiet_mode_command(text_lower)
+
+        # === Локальный ИИ: статус/режим ===
+        if any(w in text_lower for w in [
+            "какой ии", "статус ии", "локальная модель", "какие модели ии",
+            "режим ии", "переключи ии",
+        ]):
+            return self._handle_ai_status_command(text_lower)
+
+        # === Обучение (LearningManager) ===
+        if any(w in text_lower for w in [
+            "статус обучения", "чему ты научился", "что ты умеешь изучать",
+            "научись команде", "запомни команду", "запомни фразу", "алиас",
+            "создай алиас", "анализ паттернов", "мои паттерны",
+        ]):
+            return self._handle_learning_command(text)
+
+        # === AI Game / Desktop Agent (следит за экраном, управляет мышью/клавиатурой) ===
+        if any(phrase in text_lower for phrase in [
+            "играй", "сыграй", "поиграй", "агент:", "игровой агент", "гейм агент",
+            "game agent", "управляй игрой", "управляй компьютером по",
+            "следи за экраном и", "пройди игру", "останови игр",
+            "останови ии-агент", "стоп ии-агент", "стоп игр", "хватит играть",
+            "статус игры", "статус игрового агента", "статус ии-агента",
+        ]):
+            return self._handle_game_agent_command(text)
 
         # === Mouse Control (проверяем до agent keywords, т.к. "размер экрана" может пересекаться) ===
         if any(word in text_lower for word in ["курсор", "мышь", "клик", "прокрут", "scroll", "кликни", "кликай", "размер экрана", "разрешение"]):
             return self._handle_mouse_command(text_lower)
 
         # === Screen Analyzer (проверяем до agent keywords, т.к. "анализ экрана" пересекается с "анализ") ===
-        if any(word in text_lower for word in ["скриншот", "снимок экрана", "анализ экрана", "распознай текст", "найди текст", "прочти текст", "что на экране", "цвет пикселя"]):
+        if any(word in text_lower for word in ["скриншот", "снимок экрана", "анализ экрана", "распознай текст", "найди текст", "прочти текст", "что на экране", "цвет пикселя", "опиши экран", "что ты видишь", "вижн", "vision", "нейросеть"]):
             return self._handle_screen_command(text_lower)
 
         # Проверка ключевых слов для делегирования агентам
@@ -625,9 +933,19 @@ class JarvisBrain:
         if any(keyword in text_lower for keyword in agent_keywords):
             return self._handle_agent_task(text_lower)
 
-        # Стандартные команды
-        if any(word in text_lower for word in ["привет", "здравствуй", "добрый день"]):
-            return {"status": "ok", "message": "Приветствую! Чем могу помочь?", "text": text}
+        # Стандартные команды (характер Джарвиса)
+        import datetime as _dt
+        if any(word in text_lower for word in ["привет", "здравствуй", "добрый день", "доброе утро", "добрый вечер", "хай"]):
+            return {"status": "ok", "message": _jarvis_greeting(_dt.datetime.now().hour), "text": text}
+
+        if any(word in text_lower for word in ["спасибо", "благодарю"]):
+            return {"status": "ok", "message": _jarvis_phrase("thanks") or "Всегда к вашим услугам, Сэр."}
+
+        if any(word in text_lower for word in ["пока", "до свидания", "прощай"]):
+            return {"status": "ok", "message": _jarvis_phrase("farewell") or "Ухожу в режим ожидания, Сэр."}
+
+        if any(word in text_lower for word in ["доложи обстановку", "доложи", "сводка", "сводку", "статус систем", "как системы"]):
+            return self._handle_status_report_command()
 
         if any(word in text_lower for word in ["погода", "температура"]):
             return self._handle_weather_command(text_lower)
@@ -657,7 +975,7 @@ class JarvisBrain:
             }
 
         # System Monitor — метрики системы
-        if any(word in text_lower for word in ["статус системы", "метрики системы", "загрузка процессора", "оперативная память", "температура процессора", "бататарея", "батарея", "процессы системы"]):
+        if any(word in text_lower for word in ["статус системы", "метрики системы", "загрузка процессора", "оперативная память", "температура процессора", "батарея", "процессы системы"]):
             if not self.system_monitor:
                 return {"status": "error", "message": "Мониторинг системы недоступен"}
             if "процессы" in text_lower:
@@ -669,7 +987,7 @@ class JarvisBrain:
             return self.system_monitor.get_current_metrics()
 
         # Macro Automation — сценарии
-        if any(word in text_lower for word in ["макрос", "запусти макрос", "рабочее окружение", "игровой режим", "утренняя рутина", "режим концентрации"]):
+        if any(word in text_lower for word in ["макрос", "запусти макрос", "рабочее окружение", "утренняя рутина", "режим концентрации"]):
             if not self.macro_automation:
                 return {"status": "error", "message": "Макро-автоматизация недоступна"}
             if any(w in text_lower for w in ["список", "какие"]):
@@ -744,47 +1062,21 @@ class JarvisBrain:
                 }
             return self.user_memory.list_preferences()
 
-        # Holographic HUD
-        if any(word in text_lower for word in ["худа", "открой худа", "скрой худа", "голографический худа"]):
+        # Holographic HUD (круговая голограмма J.A.R.V.I.S.)
+        if any(word in text_lower for word in ["худа", "открой худа", "скрой худа", "голографический худа", "голограмм", "голограмма джарвис"]):
             if not self.holographic_hud:
                 return {"status": "error", "message": "Holographic HUD недоступен"}
-            if "скрой" in text_lower:
+            if any(w in text_lower for w in ["скрой", "закрой", "останови", "выключи"]):
                 self.holographic_hud.stop()
-                return {"status": "ok", "message": "HUD скрыт"}
-            return {"status": "ok", "message": "HUD запущен в фоновом режиме"}
-
-        # === System Control (полное управление компьютером) ===
-        # Делегируем в system_control модуль через execute_action для единообразия
-        destructive_phrases = (
-            "выключи компьютер", "выключи пк", "заверши работу",
-            "перезагрузи компьютер", "перезагрузи пк", "рестарт",
-            "спящий режим", "гибернация", "выход из системы",
-            "убеди процесс", "закрой процесс", "уничтожь процесс",
-            "удали файл",
-        )
-        if any(phrase in text_lower for phrase in destructive_phrases):
-            self.pending_destructive_action = text_lower
-            self._write_audit_log("confirmation_required", text_lower, {"status": "pending"})
-            return {
-                "status": "confirmation_required",
-                "message": "Это опасное действие. Скажите «подтвердить» для выполнения или «отмена».",
-            }
-
-        sysctrl_result = self._handle_system_control_commands(text_lower)
-        if sysctrl_result is not None:
-            return sysctrl_result
-
-        if any(word in text_lower for word in ["запусти", "открой"]):
-            if self.app_launcher:
-                return self.app_launcher.launch(text_lower)
-            return {"status": "error", "message": "Модуль запуска приложений недоступен"}
-
-        if any(word in text_lower for word in ["убери", "очисти"]):
-            if self.clean_desktop:
-                return self.clean_desktop.enable_clean_mode()
-            return {"status": "error", "message": "Модуль очистки рабочего стола недоступен"}
+                return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. скрыта"}
+            if getattr(self.holographic_hud, "running", False):
+                return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. уже запущена"}
+            import threading as _threading
+            _threading.Thread(target=self.holographic_hud.start, daemon=True).start()
+            return {"status": "ok", "message": "Голограмма J.A.R.V.I.S. запущена"}
 
         # === Редактор переменных окружения (.env.example) ===
+        # Проверяется до "открой ...", иначе "открой env" уходит в app_launcher.
         if any(word in text_lower for word in ["env", "environment", "переменные окружения", "открой env", "редактор env"]):
             env_file = Path(".env.example")
             if not env_file.exists():
@@ -816,12 +1108,303 @@ class JarvisBrain:
                 "env_file": str(env_file.resolve())
             }
 
+        sysctrl_result = self._handle_system_control_commands(text_lower)
+        if sysctrl_result is not None:
+            return sysctrl_result
+
+        if any(word in text_lower for word in ["запусти", "открой"]):
+            if self.app_launcher:
+                return self._launch_app_with_report(text_lower)
+            return {"status": "error", "message": "Модуль запуска приложений недоступен"}
+
+        if any(word in text_lower for word in ["убери", "очисти"]):
+            if self.clean_desktop:
+                return self.clean_desktop.enable_clean_mode()
+            return {"status": "error", "message": "Модуль очистки рабочего стола недоступен"}
+
         # Автоматическая передача нераспознанных команд в ChatGPT
         if self.llm_router:
             self.logger.info("Команда не распознана локально, передаю в ChatGPT...")
             return self.llm_router.chat(text)
 
         return {"status": "ok", "message": "Команда не распознана", "text": text}
+
+    def _handle_status_report_command(self) -> Dict:
+        """Краткий доклад «как системы» в стиле Джарвиса."""
+        import datetime as _dt
+        parts = [_jarvis_greeting(_dt.datetime.now().hour)]
+        try:
+            import psutil
+            cpu = psutil.cpu_percent(interval=None)
+            ram = psutil.virtual_memory().percent
+            disk = psutil.disk_usage("/" if __import__("os").name != "nt" else "C:\\").percent
+            parts.append(f"Процессор {cpu:.0f}%, память {ram:.0f}%, диск {disk:.0f}%.")
+            try:
+                bat = psutil.sensors_battery()
+                if bat is not None:
+                    parts.append(f"Заряд батареи {bat.percent:.0f}%" + (" (питание подключено)." if bat.power_plugged else "."))
+            except Exception:
+                pass
+        except Exception:
+            pass
+        try:
+            router = getattr(self, "llm_router", None)
+            if router is not None:
+                st = router.get_status()
+                model = st.get("llama_cpp_model") or "не загружена"
+                parts.append(f"Локальный ИИ: {model}.")
+        except Exception:
+            pass
+        if getattr(self, "quiet_mode", False):
+            parts.append("Игровой режим включён.")
+        parts.append(_jarvis_phrase("status_ok") or "Все системы в норме, Сэр.")
+        return {"status": "ok", "message": " ".join(parts)}
+
+    def _handle_quiet_mode_command(self, text: str) -> Dict:
+        """Тихий/игровой режим: пауза фоновой нагрузки, чтобы не мешать играм."""
+        if any(w in text for w in ["выключи", "выйди", "обычный режим", "отключи"]):
+            return self.set_quiet_mode(False)
+        if any(w in text for w in ["статус", "проверь"]):
+            on = getattr(self, "quiet_mode", False)
+            return {"status": "ok", "message": f"Тихий режим: {'включён' if on else 'выключен'}"}
+        return self.set_quiet_mode(True)
+
+    def set_quiet_mode(self, enabled: bool) -> Dict:
+        """Игровой (экономичный) режим — JARVIS остаётся на связи, но «легче».
+
+        В отличие от полного отключения:
+        - LLM НЕ выгружается: работает с уменьшенными потоками/контекстом
+          (или переключается на `gaming_mode.small_model_path`, если задана);
+        - голосовое распознавание и HUD остаются доступны (можно общаться);
+        - останавливаются только тяжёлые фоновые задачи (мониторинг, проактивные
+          уведомления, ИИ-агент), если это включено в конфиге.
+        Выход из режима возвращает обычный профиль.
+        """
+        cfg = self.config.get("gaming_mode", {}) or {}
+        if enabled and getattr(self, "quiet_mode", False):
+            return {"status": "ok", "message": "Игровой режим уже включён"}
+
+        paused: list = []
+        resumed: list = []
+        router = getattr(self, "llm_router", None)
+        llama = getattr(router, "llama_cpp", None) if router else None
+
+        if enabled:
+            self.quiet_mode = True
+            # Агент (тяжёлый цикл скриншотов/кликов) — стоп
+            try:
+                if getattr(self, "game_agent", None) and self.game_agent.running:
+                    self.game_agent.stop()
+                    paused.append("game_agent")
+            except Exception:
+                pass
+            # Мониторинг системы
+            if cfg.get("pause_system_monitor", True):
+                try:
+                    if getattr(self, "system_monitor", None):
+                        self.system_monitor.stop()
+                        paused.append("system_monitor")
+                except Exception:
+                    pass
+            # Проактивные уведомления/доклады
+            if cfg.get("pause_proactive", True):
+                try:
+                    if getattr(self, "proactive_assistant", None):
+                        self.proactive_assistant.stop()
+                        paused.append("proactive_assistant")
+                except Exception:
+                    pass
+            # Голос: по умолчанию НЕ отключаем, чтобы можно было говорить с Джарвисом
+            if cfg.get("pause_voice", False):
+                try:
+                    if getattr(self, "voice_recognizer", None):
+                        self.voice_recognizer.stop_listening()
+                        paused.append("voice_recognizer")
+                except Exception:
+                    pass
+            # HUD: по умолчанию оставляем (лёгкий), отключается явно
+            if cfg.get("pause_hud", False):
+                try:
+                    if getattr(self, "holographic_hud", None):
+                        self.holographic_hud.stop()
+                        paused.append("holographic_hud")
+                except Exception:
+                    pass
+
+            if llama is not None:
+                if cfg.get("unload_llm", False):
+                    # Явно выбран полный «тихий» режим — выгружаем модель
+                    try:
+                        llama.unload()
+                        paused.append("llm")
+                    except Exception:
+                        pass
+                elif hasattr(llama, "enter_reduced_mode"):
+                    # Экономичный профиль: меньше потоков/контекст/модель поменьше
+                    try:
+                        profile = llama.enter_reduced_mode(cfg)
+                        return {
+                            "status": "ok",
+                            "message": "Игровой режим включён: Джарвис работает в лёгком профиле"
+                                       + (f" ({', '.join(paused)})" if paused else ""),
+                            "paused": paused,
+                            "llm": profile,
+                        }
+                    except Exception:
+                        pass
+            return {
+                "status": "ok",
+                "message": "Игровой режим включён: фоновая нагрузка снижена"
+                           + (f" ({', '.join(paused)})" if paused else ""),
+                "paused": paused,
+            }
+
+        # выключение
+        self.quiet_mode = False
+        if llama is not None and hasattr(llama, "exit_reduced_mode"):
+            try:
+                llama.exit_reduced_mode()
+            except Exception:
+                pass
+        if cfg.get("pause_system_monitor", True):
+            try:
+                if getattr(self, "system_monitor", None):
+                    self.system_monitor.start()
+                    resumed.append("system_monitor")
+            except Exception:
+                pass
+        if cfg.get("pause_proactive", True):
+            try:
+                if getattr(self, "proactive_assistant", None):
+                    self.proactive_assistant.start()
+                    resumed.append("proactive_assistant")
+            except Exception:
+                pass
+        if cfg.get("pause_voice", False):
+            try:
+                if getattr(self, "voice_recognizer", None):
+                    self.voice_recognizer.start_listening()
+                    resumed.append("voice_recognizer")
+            except Exception:
+                pass
+        return {
+            "status": "ok",
+            "message": "Обычный режим: фоновая нагрузка возобновлена"
+                       + (f" ({', '.join(resumed)})" if resumed else ""),
+            "resumed": resumed,
+        }
+
+    def _apply_quiet_threads(self, enabled: bool, cfg: dict):
+        """Ограничить потоки LLM в тихом режиме (освободить ядра для игр)."""
+        try:
+            router = getattr(self, "llm_router", None)
+            llama = getattr(router, "llama_cpp", None) if router else None
+            if llama is None:
+                return
+            quiet_threads = cfg.get("n_threads", 6)
+            if enabled:
+                llama._saved_threads = getattr(llama, "n_threads", None)
+                llama.n_threads = int(quiet_threads)
+            else:
+                saved = getattr(llama, "_saved_threads", None)
+                if saved is not None:
+                    llama.n_threads = saved
+        except Exception:
+            pass
+
+    def _handle_ai_status_command(self, text: str) -> Dict:
+        """Статус локального ИИ и переключение режима LLM."""
+        router = getattr(self, "llm_router", None)
+        if router is None:
+            return {"status": "error", "message": "LLM-роутер недоступен"}
+        if "переключи" in text or "режим ии" in text:
+            if "лок" in text:
+                return router.set_mode("local")
+            if "ollama" in text:
+                return router.set_mode("ollama")
+            if "openai" in text:
+                return router.set_mode("openai")
+            if "авто" in text or "auto" in text:
+                return router.set_mode("auto")
+        status = router.get_status()
+        llama = status.get("llama_cpp_available")
+        model = status.get("llama_cpp_model") or "не загружена"
+        layers = status.get("llama_cpp_gpu_layers")
+        threads = status.get("llama_cpp_threads")
+        tps = status.get("llama_cpp_tokens_per_sec")
+        extras = []
+        if status.get("llama_cpp_cpu_only"):
+            extras.append("режим CPU (видеокарта свободна)")
+        elif layers is not None:
+            extras.append(f"слоёв на GPU: {layers}")
+        if threads:
+            extras.append(f"потоков: {threads}")
+        if tps:
+            extras.append(f"скорость: {tps} ток/с")
+        extra = (", " + ", ".join(extras)) if extras else ""
+        msg = (
+            f"Локальный ИИ: {'готов' if llama else 'не загружен'}, модель: {model}{extra}. "
+            f"Режим: {status.get('mode')}. "
+            "Скажите «переключи ии на локальную/ollama/openai/авто» для смены режима."
+        )
+        return {"status": "ok", "message": msg, "details": status}
+
+    def _handle_learning_command(self, text: str) -> Dict:
+        """Команды обучения: статус, научить фразе, алиас, паттерны."""
+        import re as _re
+
+        if not getattr(self, "learning_manager", None):
+            return {"status": "error", "message": "Менеджер обучения недоступен"}
+        lm = self.learning_manager
+        low = text.lower().strip()
+
+        if any(w in low for w in ["статус обучения", "чему ты научился"]):
+            return {"status": "ok", "message": "Статус обучения", "details": lm.get_learning_status()}
+
+        if "анализ паттернов" in low or "мои паттерны" in low:
+            suggestions = lm.analyze_patterns()
+            return {"status": "ok", "message": f"Найдено паттернов: {len(suggestions)}", "suggestions": suggestions}
+
+        # «создай алиас <алиас> = <команда>» / «запомни фразу <текст> как <категория>»
+        m = _re.search(r"(?:алиас|создай алиас)\s+(.+?)\s*(?:=|->|это|как)\s+(.+)", text, _re.IGNORECASE)
+        if m:
+            return lm.create_alias(m.group(1).strip(), m.group(2).strip())
+
+        m = _re.search(r"(?:научись команде|запомни команду|запомни фразу)\s+(.+?)\s*(?:=|->|это|как)\s+(.+)", text, _re.IGNORECASE)
+        if m:
+            return lm.learn_new_command(m.group(1).strip(), m.group(2).strip())
+
+        return {
+            "status": "ok",
+            "message": "Скажите: «научись команде <фраза> = <категория>», «создай алиас <алиас> = <команда>», «статус обучения» или «анализ паттернов»",
+        }
+
+    def _handle_game_agent_command(self, text: str) -> Dict:
+        """Команды AI-агента (игры/управление ПК по экрану)."""
+        if not self.game_agent:
+            return {"status": "error", "message": "AI-агент недоступен"}
+
+        import re
+        text_lower = text.lower().strip()
+        # Управление запущенным агентом
+        if any(w in text_lower for w in ["останови ии-агент", "останови игру", "хватит играть",
+                                         "стоп ии-агент", "прекрати играть", "стоп игра",
+                                         "останови агента"]):
+            return self.game_agent.stop()
+        if any(w in text_lower for w in ["статус игры", "статус игрового агента",
+                                         "статус ии-агента", "агент статус"]):
+            return self.game_agent.get_status()
+
+        # Снять задачу: «играй в ...», «сыграй в ...», «агент: ...»
+        task = re.sub(
+            r"^(?:jarvis[,\s]+)?(?:пожалуйста[,\s]+)?"
+            r"(?:играй|сыграй|поиграй|поиграй в|управляй игрой|гейм агент|game agent|агент:?)\s*",
+            "", text_lower, flags=re.IGNORECASE,
+        ).strip(" :,-")
+        if not task:
+            task = text_lower
+        result = self.game_agent.run_task(task)
+        return result
 
     def _handle_mouse_command(self, text: str) -> Dict:
         """Обработка команд управления мышкой."""
@@ -867,6 +1450,21 @@ class JarvisBrain:
 
     def _handle_screen_command(self, text: str) -> Dict:
         """Обработка команд анализа экрана."""
+        # AI Vision: описание экрана (облако — только если есть ключ; иначе локально OCR)
+        if any(w in text for w in ["опиши экран", "что ты видишь", "витьён", "vision", "нейросеть"]):
+            vision = getattr(self, "vision", None)
+            if vision and getattr(vision, "api_key", ""):
+                description = vision.describe_screen()
+                return {"status": "ok", "message": description, "vision": True}
+            if self.screen_analyzer:
+                local = self.screen_analyzer.analyze_screen()
+                return {
+                    "status": "ok",
+                    "message": f"Локальный анализ экрана: {local.get('message', '')}\n{local.get('text', '')}".strip(),
+                    "results": local,
+                }
+            return {"status": "error", "message": "Vision недоступен (нет ключа и локального анализатора)"}
+
         if not self.screen_analyzer:
             return {"status": "error", "message": "Модуль анализа экрана недоступен"}
 
@@ -878,9 +1476,15 @@ class JarvisBrain:
         if any(w in text for w in ["скриншот", "снимок экрана", "сделай скриншот"]):
             return self.screen_analyzer.capture_full_screen()
 
-        # Распознать текст
+        # Распознать текст (OCR, при недоступности — Vision AI)
         if any(w in text for w in ["распознай текст", "прочти текст", "текст на экране"]):
-            return self.screen_analyzer.read_screen_text()
+            result = self.screen_analyzer.read_screen_text()
+            if result.get("status") == "ok":
+                return result
+            vision = getattr(self, "vision", None)
+            if vision:
+                return {"status": "ok", "message": vision.read_text(), "vision": True}
+            return result
 
         # Найти текст
         if "найди текст" in text or "найти текст" in text:
@@ -962,9 +1566,9 @@ class JarvisBrain:
             (["сверни все окна", "сверни все", "покажи рабочий стол"], "minimize_all", {}),
 
             # Автозапуск
-            (["автозапуск включи", "добавь в автозапуск"], "autostart_enable", {}),
             (["автозапуск выключи", "убери из автозапуска"], "autostart_disable", {}),
             (["статус автозапуска", "автозапуск статус"], "autostart_status", {}),
+            (["автозапуск включи", "добавь в автозапуск"], "autostart_enable", {}),
 
             # Скриншот
             (["скриншот", "снимок экрана", "сделай скриншот"], "screenshot", {}),
@@ -1006,6 +1610,7 @@ class JarvisBrain:
     def _handle_kill_process(self, text: str) -> Dict:
         """Обработка убийства процесса."""
         import re
+        proc_name = ""
         for kw in ["убеди процесс", "закрой процесс", "уничтожь процесс"]:
             if kw in text:
                 proc_name = text.replace(kw, "").strip()
@@ -1101,6 +1706,15 @@ class JarvisBrain:
             self.voice_recognizer.start_listening()
 
         self.logger.info("JARVIS запущен и готов к работе")
+
+        # Приветствие Джарвиса при старте (голосом, если доступно)
+        try:
+            import datetime as _dt
+            greeting = _jarvis_greeting(_dt.datetime.now().hour)
+            if greeting and not getattr(self, "quiet_mode", False):
+                self.speak(greeting)
+        except Exception:
+            pass
 
         if self.toast_notifications:
             self.toast_notifications.show_toast("JARVIS", "Система запущена")

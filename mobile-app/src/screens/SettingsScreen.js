@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Switch } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import WebSocketService from '../services/websocket';
+import connection from '../services/connection';
 
 export default function SettingsScreen() {
   const [serverIp, setServerIp] = useState('192.168.1.100');
   const [serverPort, setServerPort] = useState('8765');
   const [autoConnect, setAutoConnect] = useState(true);
   const [llmMode, setLlmMode] = useState('auto'); // auto, openai, ollama
+  const [apiPort, setApiPort] = useState('8080');
 
   useEffect(() => {
     loadSettings();
@@ -19,11 +20,13 @@ export default function SettingsScreen() {
       const port = await AsyncStorage.getItem('server_port');
       const auto = await AsyncStorage.getItem('autoConnect');
       const mode = await AsyncStorage.getItem('llmMode');
+      const api = await AsyncStorage.getItem('api_port');
 
       if (ip) setServerIp(ip);
       if (port) setServerPort(port);
       if (auto) setAutoConnect(auto === 'true');
       if (mode) setLlmMode(mode);
+      if (api) setApiPort(api);
     } catch (e) {
       console.error('Ошибка загрузки настроек:', e);
     }
@@ -35,29 +38,21 @@ export default function SettingsScreen() {
       await AsyncStorage.setItem('server_port', serverPort);
       await AsyncStorage.setItem('autoConnect', autoConnect.toString());
       await AsyncStorage.setItem('llmMode', llmMode);
+      await AsyncStorage.setItem('api_port', apiPort);
       Alert.alert('Успешно', 'Настройки сохранены');
+      // Переподключаемся с новыми параметрами (постоянное соединение)
+      try { await connection.connect({ ip: serverIp, port: serverPort }); } catch (e) {}
     } catch (e) {
       Alert.alert('Ошибка', 'Не удалось сохранить настройки');
     }
   };
 
   const testConnection = async () => {
-    const tls = await AsyncStorage.getItem('server_tls');
-    const url = `${tls === 'true' ? 'wss' : 'ws'}://${serverIp}:${serverPort}`;
-    const ws = new WebSocketService(url);
-    let completed = false;
-    ws.onConnect = () => {
-      completed = true;
-      Alert.alert('Успешно', `JARVIS доступен по адресу ${serverIp}:${serverPort}`);
-      ws.disconnect();
-    };
-    ws.onError = () => {
-      if (!completed) Alert.alert('Ошибка', 'Не удалось подключиться к JARVIS');
-    };
     try {
-      await ws.connect();
+      await connection.connect({ ip: serverIp, port: serverPort });
+      Alert.alert('Успешно', `JARVIS доступен по адресу ${serverIp}:${serverPort}`);
     } catch (e) {
-      if (!completed) Alert.alert('Ошибка', 'Не удалось подключиться к JARVIS');
+      Alert.alert('Ошибка', 'Не удалось подключиться к JARVIS');
     }
   };
 
@@ -84,6 +79,16 @@ export default function SettingsScreen() {
           value={serverPort}
           onChangeText={setServerPort}
           placeholder="8765"
+          placeholderTextColor="#666"
+          keyboardType="numeric"
+        />
+
+        <Text style={styles.label}>Порт API (задачи/уведомления):</Text>
+        <TextInput
+          style={styles.input}
+          value={apiPort}
+          onChangeText={setApiPort}
+          placeholder="8080"
           placeholderTextColor="#666"
           keyboardType="numeric"
         />

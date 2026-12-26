@@ -5,10 +5,55 @@
 import os
 import json
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
-from dotenv import load_dotenv
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # python-dotenv не установлен — работаем без .env
+    def load_dotenv(*args, **kwargs):
+        return False
+
+
+def _project_root() -> Path:
+    """Корень проекта (в PyInstaller — каталог exe или _MEIPASS)."""
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if (exe_dir / "config.json").exists():
+            return exe_dir
+        return Path(getattr(sys, "_MEIPASS", exe_dir))
+    return Path(__file__).resolve().parent.parent
+
+
+def _resolve_config_path(config_file: str) -> Path:
+    """Найти config.json: явный путь -> корень проекта -> CWD -> code/JSON.
+
+    Для frozen-сборки: сначала конфиг рядом с exe (его можно править после
+    установки и он не read-only), затем бандл _MEIPASS.
+    """
+    candidate = Path(config_file)
+    if candidate.is_absolute():
+        return candidate
+    fallbacks = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        fallbacks.append(exe_dir / config_file)
+        fallbacks.append(Path(getattr(sys, "_MEIPASS", exe_dir)) / config_file)
+    root = _project_root()
+    fallbacks.extend([
+        root / config_file,
+        candidate,
+        root / "code" / "JSON" / candidate.name,
+    ])
+    for fallback in fallbacks:
+        if fallback.exists():
+            return fallback
+    # Наилучший путь для новых файлов: рядом с exe в frozen-режиме
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / config_file
+    return candidate
 
 
 class Config:
@@ -16,7 +61,7 @@ class Config:
 
     def __init__(self, config_file: str = "config.json"):
         load_dotenv()
-        self.config_file = Path(config_file)
+        self.config_file = _resolve_config_path(config_file)
         self.config = self._load_config()
 
     def _load_config(self) -> dict:
@@ -128,15 +173,15 @@ class Config:
 
     @property
     def mobile_api_host(self) -> str:
-        return self.get_env("MOBILE_API_HOST", "0.0.0.0")
+        return self.get_env("MOBILE_API_HOST", self.get("mobile.host", "0.0.0.0"))
 
     @property
     def mobile_api_port(self) -> int:
-        return self.get_env_int("MOBILE_API_PORT", 8080)
+        return self.get_env_int("MOBILE_API_PORT", int(self.get("mobile.port", 8080)))
 
     @property
     def mobile_api_secret(self) -> Optional[str]:
-        return self.get_env("MOBILE_API_SECRET")
+        return self.get_env("MOBILE_API_SECRET", self.get("mobile.secret"))
 
     @property
     def websocket_port(self) -> int:

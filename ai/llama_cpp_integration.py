@@ -1,33 +1,45 @@
 """
 JARVIS llama.cpp Integration
 Локальная LLM через llama-cpp-python (GGUF модели, полностью оффлайн).
+Не требует API ключей и интернета.
 """
 
-import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from ai.jarvis_persona import build_system_prompt, few_shot_messages
+
+JARVIS_SYSTEM_PROMPT = build_system_prompt()
+
 
 class LlamaCppIntegration:
-    """Локальная LLM на базе llama-cpp-python (GGUF)."""
+    """Локальная LLM на базе llama-cpp-python (GGUF), оффлайн."""
 
     def __init__(self, brain):
         self.brain = brain
         self.logger = brain.logger
 
-        ai_config = brain.config.get("ai", {})
-        llama_config = ai_config.get("llama_cpp", {})
-        self.model_path = llama_config.get("model_path", "")
-        self.n_ctx = llama_config.get("n_ctx", 4096)
-        self.n_threads = llama_config.get("n_threads", None)
-        self.n_gpu_layers = llama_config.get("n_gpu_layers", 0)
-        self.temperature = llama_config.get("temperature", 0.7)
-        self.max_tokens = llama_config.get("max_tokens", 512)
+        ai_config = brain.config.get("ai", {}) or {}
+        llama_config = ai_config.get("llama_cpp", {}) or {}
+        self.model_path = llama_config.get("model_path", "") or ""
+        self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
+        self.max_ram_gb = llama_config.get("max_ram_gb")
+        self.cpu_only = bool(llama_config.get("cpu_only", False))
+        self.lazy_load = bool(llama_config.get("lazy_load", True))
+        self.n_ctx = int(llama_config.get("n_ctx", 4096))
+        self._n_threads_cfg = llama_config.get("n_threads", None)
+        self._n_gpu_layers_cfg = llama_config.get("n_gpu_layers", 0)
+        self.n_threads = self._n_threads_cfg
+        self.n_gpu_layers = 0
+        self.temperature = float(llama_config.get("temperature", 0.7))
+        self.max_tokens = int(llama_config.get("max_tokens", 512))
 
         self.llama_installed = False
         self.is_available = False
         self.model = None
         self.model_name = None
+        self.last_tokens_per_sec = None
+        self.last_load_seconds = None
 
         self.conversation_history: List[Dict] = []
         self.max_history = 20
@@ -42,16 +54,79 @@ class LlamaCppIntegration:
         except ImportError:
             self.llama_installed = False
             self.logger.warning(
-                "llama-cpp-python не установлен. pip install llama-cpp-python"
+                "llama-cpp-python не установлен. Установите: pip install llama-cpp-python"
             )
             return
 
-        if self.model_path and Path(self.model_path).exists():
-            self._load_model(self.model_path)
+        path = self._resolve_model()
+        if path:
+            self.model_path = str(path)
+            if self.lazy_load:
+                # Не держим модель в RAM постоянно — грузим при первом запросе
+                self.logger.info(
+                    "Локальная LLM: %s (ленивая загрузка — при первом запросе)",
+                    Path(self.model_path).name,
+                )
+            else:
+                self._load_model(self.model_path)
+        else:
+            self.logger.info(
+                "Локальная LLM: GGUF модель не найдена в %s (python scripts/setup_models.py)",
+                self.model_dir,
+            )
+
+    def _resolve_model(self) -> Optional[Path]:
+        if self.model_path:
+            p = Path(self.model_path)
+            if p.exists():
+                return p
+        if self.model_dir.exists():
+            files = sorted(self.model_dir.glob("*.gguf"))
+            if files:
+                return files[0]
+        return None
+
+    def _autotune(self, model_path: str):
+        """Подобрать потоки/слои GPU/контекст под железо, если не задано вручную."""
+        if getattr(self, "_gaming_saved", None):
+            # Экономичный профиль активен: не перетирать его настройки
+            return
+        try:
+            from ai import hardware_profile as hp
+        except Exception:
+            return
+        vram = hp.detect_vram_gb().get("vram_gb") or 0.0
+        cpu = hp.detect_cpu_cores()
+
+        if self.cpu_only:
+            # Видеокарта остаётся полностью свободной: 0 слоёв на GPU
+            self.n_gpu_layers = 0
+        elif self.n_gpu_layers in ("auto", None) or self._n_gpu_layers_cfg == "auto":
+            self.n_gpu_layers = hp.estimate_layers_for_model(model_path, vram)
+        else:
+            try:
+                self.n_gpu_layers = int(self._n_gpu_layers_cfg)
+            except Exception:
+                self.n_gpu_layers = 0
+        if self.n_threads in (None, "", "auto") or self._n_threads_cfg in (None, "auto"):
+            self.n_threads = cpu["recommended_threads"]
+        else:
+            try:
+                self.n_threads = int(self._n_threads_cfg)
+            except Exception:
+                self.n_threads = cpu["recommended_threads"]
 
     def _load_model(self, model_path: str) -> bool:
+        import time
         try:
             from llama_cpp import Llama
+
+            self._autotune(model_path)
+            self.logger.info(
+                "llama.cpp: загрузка %s (n_ctx=%s, n_gpu_layers=%s, n_threads=%s)",
+                Path(model_path).name, self.n_ctx, self.n_gpu_layers, self.n_threads,
+            )
+            t0 = time.monotonic()
             self.model = Llama(
                 model_path=model_path,
                 n_ctx=self.n_ctx,
@@ -59,6 +134,7 @@ class LlamaCppIntegration:
                 n_threads=self.n_threads,
                 verbose=False,
             )
+            self.last_load_seconds = round(time.monotonic() - t0, 2)
             self.model_name = Path(model_path).name
             self.is_available = True
             self.logger.info(f"llama.cpp модель загружена: {self.model_name}")
@@ -66,6 +142,91 @@ class LlamaCppIntegration:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модели: {e}")
             return False
+
+    # ---------------------------------------------------- экономичный профиль
+    def enter_reduced_mode(self, cfg: Optional[Dict] = None) -> Dict:
+        """Экономичный (игровой) профиль: остаёмся на связи, но грузим меньше.
+
+        - потоки уменьшаются (`n_threads`);
+        - контекст сокращается (`n_ctx`), история — короче;
+        - если задана `model_path` модели поменьше — переключаемся на неё;
+        - модель НЕ выгружается (если `unload_llm` не true) — Джарвис продолжает
+          отвечать, просто медленнее и «легче».
+        """
+        cfg = cfg or {}
+        if not getattr(self, "_gaming_saved", None):
+            self._gaming_saved = {
+                "n_threads": self.n_threads,
+                "n_ctx": self.n_ctx,
+                "model_path": self.model_path,
+                "max_history": getattr(self, "max_history", 20),
+            }
+        needs_reload = False
+
+        threads = cfg.get("n_threads")
+        if threads:
+            try:
+                self.n_threads = int(threads)
+            except Exception:
+                pass
+
+        n_ctx = cfg.get("n_ctx")
+        if n_ctx:
+            try:
+                self.n_ctx = int(n_ctx)
+            except Exception:
+                pass
+
+        small_model = cfg.get("small_model_path") or cfg.get("small_model")
+        if small_model:
+            small = Path(small_model)
+            if not small.is_absolute():
+                small = self.model_dir / small_model
+            if small.exists():
+                if self.model is not None and Path(self.model_path) != small:
+                    needs_reload = True
+                self.model_path = str(small)
+
+        if cfg.get("short_history"):
+            self.max_history = int(cfg.get("short_history"))
+
+        # Применяем смену контекста/модели: проще перезагрузить модель
+        if self.model is not None and (needs_reload or n_ctx):
+            old_path = self.model_path
+            self.unload()
+            self._load_model(old_path)
+        return {
+            "status": "ok",
+            "message": "Экономичный профиль LLM включён",
+            "n_threads": self.n_threads,
+            "n_ctx": self.n_ctx,
+            "model": Path(self.model_path).name if self.model_path else None,
+        }
+
+    def exit_reduced_mode(self) -> Dict:
+        """Вернуть обычный профиль LLM."""
+        saved = getattr(self, "_gaming_saved", None)
+        if not saved:
+            return {"status": "ok", "message": "Обычный профиль LLM"}
+        cur = Path(self.model_path) if self.model_path else None
+        old = saved.get("model_path")
+        needs_reload = cur is not None and old and Path(old) != cur
+        self.n_threads = saved.get("n_threads")
+        self.n_ctx = saved.get("n_ctx")
+        self.model_path = old or self.model_path
+        if saved.get("max_history"):
+            self.max_history = saved["max_history"]
+        if needs_reload and self.model is not None:
+            self.unload()
+            self._load_model(self.model_path)
+        self._gaming_saved = None
+        return {
+            "status": "ok",
+            "message": "Обычный профиль LLM восстановлен",
+            "n_threads": self.n_threads,
+            "n_ctx": self.n_ctx,
+            "model": Path(self.model_path).name if self.model_path else None,
+        }
 
     def set_model(self, model_path: str) -> Dict:
         p = Path(model_path)
@@ -76,29 +237,78 @@ class LlamaCppIntegration:
         return {"status": "error", "message": f"Не удалось загрузить: {model_path}"}
 
     def is_ready(self) -> bool:
-        return self.is_available and self.model is not None
+        if self.is_available and self.model is not None:
+            return True
+        # Модель может быть ещё не загружена (lazy) — считаем готовой, если файл есть
+        if self.lazy_load and self.llama_installed and self._model_file():
+            return True
+        return False
+
+    def _model_file(self) -> Optional[Path]:
+        if self.model_path:
+            p = Path(self.model_path)
+            if p.exists():
+                return p
+        return self._resolve_model()
+
+    def ensure_loaded(self) -> bool:
+        """Загрузить модель по требованию (для lazy-режима)."""
+        if self.model is not None and self.is_available:
+            return True
+        path = self._model_file()
+        if not path:
+            return False
+        self.model_path = str(path)
+        return self._load_model(self.model_path)
+
+    def unload(self) -> Dict:
+        """Выгрузить модель из RAM (освобождает память)."""
+        try:
+            if self.model is not None:
+                # освобождаем нативную память, если API позволяет
+                close = getattr(self.model, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
+        finally:
+            self.model = None
+            self.is_available = False
+        return {"status": "ok", "message": "Локальная LLM выгружена из памяти"}
+
+    def _messages(self, message: str, context: str = "") -> List[Dict]:
+        messages: List[Dict] = [{"role": "system", "content": JARVIS_SYSTEM_PROMPT}]
+        # Few-shot примеры стиля общения (когда нет длинной истории)
+        if len(self.conversation_history) <= 2:
+            messages.extend(few_shot_messages())
+        if context:
+            messages.append({"role": "system", "content": f"Контекст: {context}"})
+        for m in self.conversation_history[-10:]:
+            if m.get("role") in ("user", "assistant"):
+                messages.append({"role": m["role"], "content": m.get("content", "")})
+        messages.append({"role": "user", "content": message})
+        return messages
 
     def chat(self, message: str, context: str = "") -> Dict:
         if not self.is_ready():
             return {
                 "status": "error",
-                "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге.",
+                "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге "
+                           "или запустите: python scripts/setup_models.py",
             }
+        if self.model is None and not self.ensure_loaded():
+            return {"status": "error", "message": "Не удалось загрузить локальную модель"}
         try:
             self.conversation_history.append({"role": "user", "content": message})
             if len(self.conversation_history) > self.max_history:
                 self.conversation_history = self.conversation_history[-self.max_history:]
 
-            prompt = self._build_prompt(message, context)
-            response = self.model(
-                prompt,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "\n\n"],
-                echo=False,
-            )
-            assistant_message = response.get("choices", [{}])[0].get("text", "").strip()
-            self.conversation_history.append({"role": "assistant", "content": assistant_message})
+            assistant_message = self._generate(message, context)
+            if assistant_message:
+                self.conversation_history.append(
+                    {"role": "assistant", "content": assistant_message}
+                )
             return {
                 "status": "ok",
                 "message": assistant_message,
@@ -109,21 +319,80 @@ class LlamaCppIntegration:
             self.logger.error(f"Ошибка llama.cpp: {e}")
             return {"status": "error", "message": str(e)}
 
+    def _generate(self, message: str, context: str = "") -> str:
+        import time
+
+        t0 = time.monotonic()
+        messages = self._messages(message, context)
+        text = ""
+        usage = None
+        # Предпочитаем chat-template модели (Qwen ChatML, Llama и т.д.)
+        create_chat = getattr(self.model, "create_chat_completion", None)
+        if callable(create_chat):
+            try:
+                response = create_chat(
+                    messages=messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                )
+                text = (response.get("choices", [{}])[0]
+                        .get("message", {}).get("content", "") or "").strip()
+                usage = response.get("usage")
+            except Exception as e:
+                self.logger.debug(f"chat template не сработал, fallback: {e}")
+
+        if not text:
+            prompt = self._build_prompt(message, context)
+            response = self.model(
+                prompt,
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
+                stop=["ПОЛЬЗОВАТЕЛЬ:", "JARVIS:", "USER:", "ASSISTANT:"],
+                echo=False,
+            )
+            text = response.get("choices", [{}])[0].get("text", "").strip()
+            usage = response.get("usage")
+
+        elapsed = max(0.001, time.monotonic() - t0)
+        tokens = (usage or {}).get("completion_tokens") or max(1, len(text) // 4)
+        self.last_tokens_per_sec = round(tokens / elapsed, 1)
+        return text
+
+    def complete_json(self, instruction: str, max_tokens: int = 256) -> Optional[str]:
+        """Генерация JSON-ответа по инструкции (для AI-агента), локально."""
+        if not self.is_ready():
+            return None
+        if self.model is None and not self.ensure_loaded():
+            return None
+        try:
+            messages = [
+                {"role": "system", "content": "Ты — ИИ-агент J.A.R.V.I.S. Отвечай ТОЛЬКО корректным JSON без пояснений."},
+                {"role": "user", "content": instruction},
+            ]
+            create_chat = getattr(self.model, "create_chat_completion", None)
+            if callable(create_chat):
+                response = create_chat(messages=messages, temperature=0.1, max_tokens=max_tokens)
+                return (response.get("choices", [{}])[0]
+                        .get("message", {}).get("content", "") or "").strip()
+            prompt = f"{messages[0]['content']}\n\n{instruction}\nJSON:"
+            response = self.model(prompt, temperature=0.1, max_tokens=max_tokens, echo=False)
+            return response.get("choices", [{}])[0].get("text", "").strip()
+        except Exception as e:
+            self.logger.debug(f"llama.cpp JSON: {e}")
+            return None
+
     def _build_prompt(self, message: str, context: str = "") -> str:
-        system_prompt = "Ты - JARVIS, продвинутый ИИ-ассистент. Отвечай на русском, вежливо и по существу."
         history = "\n".join(
             f"{m['role'].upper()}: {m['content']}"
             for m in self.conversation_history[-10:]
         )
-        return f"""{system_prompt}
-
-ИСТОРИЯ:
-{history}
-
-КОНТЕКСТ: {context if context else "Общий"}
-
-ПОЛЬЗОВАТЕЛЬ: {message}
-JARVIS:"""
+        return (
+            f"{JARVIS_SYSTEM_PROMPT}\n\n"
+            f"ИСТОРИЯ:\n{history}\n\n"
+            f"КОНТЕКСТ: {context if context else 'Общий'}\n\n"
+            f"ПОЛЬЗОВАТЕЛЬ: {message}\n"
+            f"JARVIS:"
+        )
 
     def clear_history(self) -> Dict:
         self.conversation_history = []
@@ -136,6 +405,13 @@ JARVIS:"""
             "available": self.is_available,
             "model": self.model_name,
             "model_path": self.model_path,
+            "model_dir": str(self.model_dir),
+            "n_ctx": self.n_ctx,
+            "n_gpu_layers": self.n_gpu_layers,
+            "cpu_only": self.cpu_only,
+            "n_threads": self.n_threads,
+            "last_tokens_per_sec": self.last_tokens_per_sec,
+            "last_load_seconds": self.last_load_seconds,
         }
 
 

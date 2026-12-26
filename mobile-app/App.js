@@ -5,6 +5,7 @@ import HomeScreen from './src/screens/HomeScreen';
 import StatusScreen from './src/screens/StatusScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import LogScreen from './src/screens/LogScreen';
+import TasksScreen from './src/screens/TasksScreen';
 import QRScannerScreen from './src/screens/QRScannerScreen';
 
 const Stack = createStackNavigator();
@@ -44,6 +45,11 @@ export default function App() {
           name="Log" 
           component={LogScreen}
           options={{ title: '📝 Лог команд' }}
+        />
+        <Stack.Screen 
+          name="Tasks" 
+          component={TasksScreen}
+          options={{ title: '🗂 Запросы и задачи' }}
         />
       </Stack.Navigator>
     </NavigationContainer>

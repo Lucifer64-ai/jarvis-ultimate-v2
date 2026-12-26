@@ -3,6 +3,8 @@
 Бэкенды: Piper TTS (оффлайн, первичный) + pyttsx3 (fallback).
 """
 
+import queue
+import threading
 from typing import Optional
 
 try:
@@ -29,6 +31,21 @@ class VoiceSpeaker:
         self._init_error = None
 
         self._init_engines(brain)
+
+        # Очередь фраз: синтез/воспроизведение не блокируют GUI и команды
+        self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=16)
+        self._worker = threading.Thread(target=self._speak_worker, daemon=True)
+        self._worker.start()
+
+    def _speak_worker(self):
+        while True:
+            text = self._queue.get()
+            if text is None:
+                break
+            try:
+                self._speak_now(text)
+            except Exception as e:
+                self.brain.logger.error(f"Ошибка синтеза речи: {e}")
 
     def _init_engines(self, brain):
         # Primary: Piper TTS
@@ -67,8 +84,19 @@ class VoiceSpeaker:
         self.logger.error(self._init_error)
 
     def speak(self, text: str):
+        """Поставить фразу в очередь (не блокирует вызывающий поток)."""
         if self._init_error or self.engine is None:
             self.brain.logger.error(f"Синтез речи недоступен: {self._init_error or 'без бэкенда'}")
+            return
+        try:
+            if not text or not str(text).strip():
+                return
+            self._queue.put_nowait(str(text))
+        except queue.Full:
+            self.brain.logger.debug("Очередь озвучки переполнена — фраза пропущена")
+
+    def _speak_now(self, text: str):
+        if self._init_error or self.engine is None:
             return
         try:
             self.brain.logger.info(f"Говорю ({self.engine_name}): {text}")

@@ -174,6 +174,143 @@ def setup_wake_word():
     return True
 
 
+def download_piper_voice(voice_name: str, models_dir: Path) -> bool:
+    """Скачать голос Piper с HuggingFace (onnx + onnx.json)."""
+    parts = voice_name.split("-")
+    if len(parts) < 3:
+        print(f"⚠️ Неверное имя голоса: {voice_name}")
+        return False
+    lang_code, voice, quality = parts[0], parts[1], "-".join(parts[2:])
+    lang_family = lang_code.split("_")[0].lower()
+    base = (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+        f"{lang_family}/{lang_code}/{voice}/{quality}/"
+    )
+    models_dir.mkdir(parents=True, exist_ok=True)
+    ok = True
+    for ext in (".onnx", ".onnx.json"):
+        url = f"{base}{voice_name}{ext}?download=true"
+        dest = models_dir / f"{voice_name}{ext}"
+        if dest.exists() and dest.stat().st_size > 0:
+            print(f"✅ Уже есть: {dest.name}")
+            continue
+        if not download_file(url, str(dest), f"{voice_name}{ext}"):
+            ok = False
+    return ok
+
+
+def setup_tts():
+    """Загрузка голосов Piper TTS (британский мужской + русский мужской)."""
+    print("\n" + "=" * 60)
+    print("🔊 НАСТРОЙКА PIPER TTS (ГОЛОС J.A.R.V.I.S.)")
+    print("=" * 60)
+
+    try:
+        import piper  # noqa: F401
+        print("✅ piper-tts уже установлен")
+    except ImportError:
+        print("⚠️  piper-tts не установлен (pip install piper-tts)")
+        print("   Голос можно будет воспроизвести через CLI, если он установлен отдельно")
+
+    models_dir = Path("models/tts")
+    # en_GB-alan-medium — британский мужской голос, ближе всего к манере Джарвиса
+    # ru_RU-dmitri-medium — русский мужской голос для ответов на русском
+    voices = ["en_GB-alan-medium", "ru_RU-dmitri-medium"]
+    results = []
+    for v in voices:
+        results.append(download_piper_voice(v, models_dir))
+
+    if any(results):
+        print(f"\n✅ Голоса Piper сохранены в {models_dir}")
+        return True
+    print("\n⚠️  Не удалось скачать голоса Piper (нет сети?)")
+    return False
+
+
+def setup_llm(model_key: str = None):
+    """Загрузка локальной GGUF-модели (офлайн-ИИ для чата и агента).
+
+    Модель подбирается по железу (ai/hardware_profile.py) или указывается
+    вручную: python scripts/setup_models.py --llm qwen2.5-14b
+    """
+    print("\n" + "=" * 60)
+    print("🧠 НАСТРОЙКА ЛОКАЛЬНОЙ LLM (llama.cpp, офлайн)")
+    print("=" * 60)
+
+    try:
+        import llama_cpp  # noqa: F401
+        print("✅ llama-cpp-python уже установлен")
+    except ImportError:
+        print("⚠️  llama-cpp-python не установлен")
+        print("   RTX 4060 и др. NVIDIA: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121")
+        print("   Только CPU: pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu")
+
+    try:
+        from ai import hardware_profile as hp
+    except Exception:
+        hp = None
+
+    models_dir = Path("models/llm")
+    models_dir.mkdir(parents=True, exist_ok=True)
+
+    chosen = model_key
+    if not chosen and hp is not None:
+        try:
+            import json
+            cfg = json.load(open("config.json", encoding="utf-8")) if Path("config.json").exists() else {}
+            llama_cfg = (cfg.get("ai", {}).get("llama_cpp", {}) or {})
+            budget = llama_cfg.get("max_ram_gb")
+            cpu_only = bool(llama_cfg.get("cpu_only", False))
+            rec = hp.recommend(ram_budget_gb=budget, cpu_only=cpu_only)
+            chosen = rec["recommended_model"]
+            print(f"🖥️  Профиль: {rec['profile']}")
+            print(f"💡 Рекомендация: {rec['note']} | {rec['settings']}")
+        except Exception as e:
+            print(f"⚠️  Не удалось подобрать модель по железу: {e}")
+
+    if chosen and hp is not None and chosen in hp.MODEL_CATALOG:
+        info = hp.MODEL_CATALOG[chosen]
+    elif hp is not None:
+        # ручное имя файла/ключ
+        if chosen:
+            for key, info in hp.MODEL_CATALOG.items():
+                if key == chosen or info["file"] == chosen:
+                    chosen = key
+                    break
+        if not chosen or chosen not in hp.MODEL_CATALOG:
+            chosen = "qwen2.5-7b" if hp.detect_ram_gb() >= 12 else "qwen2.5-0.5b"
+        info = hp.MODEL_CATALOG[chosen]
+    else:
+        chosen = "qwen2.5-0.5b"
+        info = {
+            "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            "size_gb": 0.49,
+        }
+
+    target = models_dir / info["file"]
+    if target.exists() and target.stat().st_size > 100_000_000:
+        print(f"✅ Локальная LLM уже есть: {target}")
+        return True
+
+    print(f"📦 Модель: {chosen} ({info['size_gb']} ГБ) -> {target}")
+    ok = download_file(info["url"], str(target), f"{info['file']} (~{info['size_gb']} ГБ)")
+    if ok:
+        print(f"\n✅ Локальная LLM сохранена: {target}")
+        # Обновляем config.json, если путь другой
+        try:
+            import json
+            cfg_path = Path("config.json")
+            if cfg_path.exists():
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                cfg.setdefault("ai", {}).setdefault("llama_cpp", {})["model_path"] = str(target).replace("\\", "/")
+                cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+                print("   config.json → ai.llama_cpp.model_path обновлён")
+        except Exception:
+            pass
+    return ok
+
+
 def setup_microphone():
     """Проверка микрофона."""
     print("\n" + "=" * 60)
@@ -222,6 +359,13 @@ def setup_microphone():
 
 def main():
     """Основная функция настройки."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="JARVIS setup models")
+    parser.add_argument("--llm", default=None,
+                        help="Модель LLM: qwen2.5-0.5b | 1.5b | 7b | 14b | 32b")
+    args = parser.parse_args()
+
     print("\n" + "=" * 60)
     print("🤖 JARVIS - НАСТРОЙКА МОДЕЛЕЙ И МИКРОФОНА")
     print("=" * 60)
@@ -237,7 +381,13 @@ def main():
     # 3. Wake Word
     results["wake_word"] = setup_wake_word()
 
-    # 4. Микрофон
+    # 4. Piper TTS голоса (J.A.R.V.I.S.)
+    results["tts"] = setup_tts()
+
+    # 5. Локальная LLM (офлайн-ИИ)
+    results["llm"] = setup_llm(args.llm)
+
+    # 6. Микрофон
     results["microphone"] = setup_microphone()
 
     # Итоги

@@ -86,17 +86,25 @@ class VoicePersonality:
 
     def speak(self, text: str, mood: Optional[str] = None, force_sir: bool = True) -> None:
         """Произнести текст с индивидуальностью JARVIS."""
+        current_mood = mood or self.mood
+        spoken_text = self._format_text(text, current_mood, force_sir)
+
+        # Приоритет: VoiceSpeaker (Piper TTS — оффлайн, британский/русский голос)
+        speaker = getattr(self.brain, "voice_speaker", None)
+        if speaker is not None and getattr(speaker, "is_available", lambda: False)():
+            try:
+                self.brain.logger.info(f"JARVIS говорит [{current_mood}]: {spoken_text}")
+                speaker.speak(spoken_text)
+                return
+            except Exception as e:
+                self.brain.logger.error(f"Ошибка озвучки через VoiceSpeaker: {e}")
+
         if self.engine is None:
             self.logger.warning("TTS движок недоступен")
             return
 
         try:
-            # Определяем настроение
-            current_mood = mood or self.mood
             mood_settings = self.mood_config.get(current_mood, self.mood_config["professional"])
-
-            # Формируем текст с учетом индивидуальности
-            spoken_text = self._format_text(text, current_mood, force_sir)
 
             # Применяем настройки настроения
             self.engine.setProperty('rate', mood_settings["rate"])

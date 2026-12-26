@@ -1,15 +1,19 @@
 """
 JARVIS WebSocket Server - Сервер для мобильного приложения
-Принимает подключения с телефона через QR-код
+Постоянное подключение с телефона (QR-код + долгоживущий токен),
+push-уведомления («доклад о запуске»), история задач.
 """
 
 import asyncio
 import json
+import secrets
 import ssl
-import websockets
-from typing import Dict, Set
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import deque
+from pathlib import Path
+from typing import Dict, Optional, Set
+
+import websockets
 
 
 class JarvisWebSocketServer:
@@ -23,14 +27,64 @@ class JarvisWebSocketServer:
 
         # Подключённые клиенты
         self.connected_clients: Set = set()
-        self.client_info: Dict = {}  # websocket -> {device_name, connected_at}
+        self.client_info: Dict = {}  # websocket -> {device_name, connected_at, authenticated}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
         # Сервер
         self.server = None
         self.running = False
         self.command_log = deque(maxlen=100)
 
+        # Долгоживущие токены устройств (постоянное переподключение без QR)
+        self.devices_file = Path("data/mobile_devices.json")
+        self.devices: Dict[str, Dict] = self._load_devices()
+
         self.logger.info(f"WebSocket сервер инициализирован: {host}:{port}")
+
+    # ---------------------------------------------------------- device tokens
+    def _load_devices(self) -> Dict:
+        if self.devices_file.exists():
+            try:
+                return json.loads(self.devices_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {}
+
+    def _save_devices(self):
+        try:
+            self.devices_file.parent.mkdir(exist_ok=True)
+            self.devices_file.write_text(
+                json.dumps(self.devices, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:
+            pass
+
+    def issue_device_token(self, device_name: str = "Mobile") -> str:
+        """Выдать долгоживущий токен для устройства (переподключение без QR)."""
+        token = secrets.token_hex(24)
+        self.devices[token] = {
+            "device_name": device_name,
+            "created": datetime.now().isoformat(),
+            "expires": (datetime.now() + timedelta(days=365)).isoformat(),
+        }
+        self._save_devices()
+        return token
+
+    def validate_device_token(self, token: str) -> Optional[Dict]:
+        """Проверить долгоживущий токен."""
+        if not token:
+            return None
+        data = self.devices.get(token)
+        if not data:
+            return None
+        try:
+            if datetime.now() > datetime.fromisoformat(data.get("expires", "2000-01-01T00:00:00")):
+                self.devices.pop(token, None)
+                self._save_devices()
+                return None
+        except Exception:
+            pass
+        return data
 
     async def start(self):
         """Запуск WebSocket сервера."""
@@ -44,11 +98,14 @@ class JarvisWebSocketServer:
                 ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 ssl_context.load_cert_chain(cert, key)
 
+            self._loop = asyncio.get_running_loop()
             self.server = await websockets.serve(
                 self.handle_client,
                 self.host,
                 self.port,
                 ssl=ssl_context,
+                ping_interval=20,      # keep-alive для «постоянного подключения»
+                ping_timeout=30,
             )
             self.running = True
             self.logger.info(f"✅ WebSocket сервер запущен на {self.host}:{self.port}")
@@ -108,32 +165,57 @@ class JarvisWebSocketServer:
             self.logger.info(f"📨 Получено сообщение: {msg_type}")
 
             if msg_type == "auth":
-                # Авторизация через токен
+                # Авторизация: одноразовый QR-токен ИЛИ долгоживущий токен устройства
                 token = data.get("token")
-                result = self.brain.qr_connection.validate_token(token)
+                device = self.validate_device_token(token)
+                result = None
+                if device is not None:
+                    self.client_info[websocket]["device_name"] = (
+                        device.get("device_name") or data.get("device_name") or "Mobile"
+                    )
+                    self.client_info[websocket]["authenticated"] = True
+                    result = {"status": "ok", "device_name": self.client_info[websocket]["device_name"]}
+                elif getattr(self.brain, "qr_connection", None) is not None:
+                    qr_result = self.brain.qr_connection.validate_token(token)
+                    if qr_result.get("status") == "ok":
+                        self.client_info[websocket]["device_name"] = qr_result["device_name"]
+                        self.client_info[websocket]["authenticated"] = True
+                        result = qr_result
+                    else:
+                        result = qr_result
+                else:
+                    result = {"status": "error", "message": "Неверный токен"}
 
                 if result["status"] == "ok":
-                    self.client_info[websocket]["device_name"] = result["device_name"]
-                    self.client_info[websocket]["authenticated"] = True
-
+                    # Выдаём долгоживущий токен для постоянного переподключения
+                    persistent = self.issue_device_token(
+                        self.client_info[websocket].get("device_name", "Mobile")
+                    )
                     await websocket.send(json.dumps({
                         "type": "auth_success",
-                        "message": "Авторизация успешна"
+                        "message": "Авторизация успешна",
+                        "device_token": persistent,
+                        "device_name": self.client_info[websocket].get("device_name", "Mobile"),
                     }))
                 else:
                     await websocket.send(json.dumps({
                         "type": "auth_error",
-                        "message": result["message"]
+                        "message": result.get("message", "Авторизация не удалась")
                     }))
                 return
 
-            if msg_type in ("command", "get_status", "get_logs", "clear_logs"):
+            if msg_type in ("command", "get_status", "get_logs", "clear_logs", "get_tasks"):
                 if not self.client_info[websocket].get("authenticated"):
                     await websocket.send(json.dumps({
                         "type": "error",
                         "message": "Требуется авторизация"
                     }))
                     return
+
+            if msg_type == "ping":
+                await websocket.send(json.dumps({"type": "pong",
+                                                 "timestamp": datetime.now().isoformat()}))
+                return
 
             if msg_type == "command":
                 # Выполнение команды
@@ -151,9 +233,15 @@ class JarvisWebSocketServer:
 
                 await websocket.send(json.dumps({
                     "type": "command_result",
+                    "request": command_text,
                     "result": result,
                     "timestamp": datetime.now().isoformat()
                 }))
+
+            elif msg_type == "get_tasks":
+                store = getattr(self.brain, "task_store", None)
+                tasks = store.list(limit=int(data.get("limit", 50))) if store else []
+                await websocket.send(json.dumps({"type": "tasks", "tasks": tasks}))
 
             elif msg_type == "get_status":
                 # Получение статуса системы
@@ -231,13 +319,45 @@ class JarvisWebSocketServer:
         """Получение последних команд из памяти сервера."""
         return list(self.command_log)[-limit:]
 
-    async def broadcast(self, message: dict):
+    async def broadcast(self, message: dict, authenticated_only: bool = False):
         """Отправка сообщения всем подключённым клиентам."""
-        if self.connected_clients:
+        clients = [
+            c for c in self.connected_clients
+            if not authenticated_only or self.client_info.get(c, {}).get("authenticated")
+        ]
+        if clients:
             await asyncio.gather(
-                *[client.send(json.dumps(message)) for client in self.connected_clients],
+                *[client.send(json.dumps(message)) for client in clients],
                 return_exceptions=True
             )
+
+    async def _push_event_async(self, message: dict):
+        await self.broadcast(message, authenticated_only=True)
+
+    def push_event(self, message: dict) -> Dict:
+        """Отправить событие на телефон из любого потока (thread-safe)."""
+        loop = self._loop
+        payload = dict(message)
+        payload.setdefault("timestamp", datetime.now().isoformat())
+        if loop is None or not loop.is_running() or not self.connected_clients:
+            return {"status": "skipped", "reason": "нет подключённых клиентов"}
+        try:
+            asyncio.run_coroutine_threadsafe(self._push_event_async(payload), loop)
+            return {"status": "ok"}
+        except Exception as e:
+            self.logger.debug(f"push_event fail: {e}")
+            return {"status": "error", "message": str(e)}
+
+    def push_notification(self, title: str, message: str, kind: str = "info",
+                          data: Optional[Dict] = None) -> Dict:
+        """Отправить push-уведомление на телефон («доклад»)."""
+        return self.push_event({
+            "type": "notify",
+            "title": title,
+            "message": message,
+            "kind": kind,
+            "data": data or {},
+        })
 
 
 def create_websocket_server(brain, host="0.0.0.0", port=8765):

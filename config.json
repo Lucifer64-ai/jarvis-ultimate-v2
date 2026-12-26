@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "debug": false,
   "ai": {
-    "provider": "openai",
+    "provider": "local",
     "model": "gpt-4",
     "api_key": "",
     "ollama": {
@@ -12,14 +12,19 @@
       "auto_download": true
     },
     "llama_cpp": {
-      "model_path": "",
-      "n_ctx": 4096,
-      "n_threads": null,
+      "model_path": "models/llm/qwen2.5-14b-instruct-q4_k_m.gguf",
+      "n_ctx": 8192,
+      "n_threads": "auto",
       "n_gpu_layers": 0,
       "temperature": 0.7,
       "max_tokens": 512,
-      "auto_download": false
-    }
+      "auto_download": true,
+      "model_dir": "models/llm",
+      "max_ram_gb": 20,
+      "cpu_only": true,
+      "lazy_load": true
+    },
+    "vision_model": "gpt-4o-mini"
   },
   "tts": {
     "primary_engine": "piper",
@@ -29,10 +34,11 @@
       "model_path": "",
       "model_dir": "models/tts",
       "sample_rate": 16000,
-      "length_scale": 1.0,
-      "noise_scale": 0.667,
-      "noise_w": 0.8,
-      "sentence_silence": 0.0
+      "length_scale": 1.06,
+      "noise_scale": 0.55,
+      "noise_w": 0.75,
+      "sentence_silence": 0.22,
+      "volume": 1.0
     }
   },
   "vector_memory": {
@@ -85,7 +91,8 @@
     "cpu_threshold": 90,
     "ram_threshold": 90,
     "disk_threshold": 90,
-    "battery_low": 20
+    "battery_low": 20,
+    "evening_hour": 22
   },
   "system_monitor": {
     "enabled": true,
@@ -121,7 +128,14 @@
       "type": "local",
       "enabled": true,
       "folder_path": "data/documents",
-      "supported_extensions": [".txt", ".md", ".pdf", ".docx", ".json", ".csv"],
+      "supported_extensions": [
+        ".txt",
+        ".md",
+        ".pdf",
+        ".docx",
+        ".json",
+        ".csv"
+      ],
       "recursive": true
     },
     "google_drive": {
@@ -168,5 +182,60 @@
     "level": "INFO",
     "file": "jarvis.log",
     "max_size_mb": 10
+  },
+  "game_agent": {
+    "enabled": true,
+    "require_confirmation": true,
+    "max_steps": 10,
+    "step_delay": 1.0,
+    "max_seconds": 120,
+    "vision_model": "gpt-4o-mini",
+    "allowed_keys": [
+      "up",
+      "down",
+      "left",
+      "right",
+      "enter",
+      "space",
+      "esc",
+      "tab",
+      "w",
+      "a",
+      "s",
+      "d",
+      "e",
+      "f",
+      "q",
+      "r",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+    ]
+  },
+  "learning": {
+    "enabled": true,
+    "auto_analyze_patterns": true,
+    "min_confidence": 0.7
+  },
+  "gaming_mode": {
+    "enabled": false,
+    "n_threads": 6,
+    "n_ctx": 2048,
+    "small_model_path": "",
+    "short_history": 6,
+    "unload_llm": false,
+    "pause_hud": false,
+    "pause_system_monitor": true,
+    "pause_proactive": true,
+    "pause_voice": false
+  },
+  "mobile": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8080,
+    "secret": "",
+    "persistent_connection": true
   }
 }

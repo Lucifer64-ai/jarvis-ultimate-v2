@@ -33,7 +33,7 @@ data_files = [
 ]
 asset_files = [
     f"assets/{name}"
-    for name in ("jarvis.svg", "jarvis.ico")
+    for name in ("jarvis.svg", "jarvis.png", "jarvis.ico")
     if (Path(__file__).parent / "assets" / name).is_file()
 ]
 if asset_files:

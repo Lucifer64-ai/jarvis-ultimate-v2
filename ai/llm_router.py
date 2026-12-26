@@ -1,10 +1,14 @@
 """
-JARVIS LLM Router - Переключатель между OpenAI и локальной LLM
-Автоматический выбор модели в зависимости от доступности и сети
+JARVIS LLM Router — локально-приоритетный выбор LLM.
+
+По умолчанию «auto» = полностью локально: llama.cpp (GGUF) → Ollama.
+OpenAI используется только как опциональный резерв, если всё же задан ключ.
+API ключи не требуются для работы.
 """
 
 import os
 import socket
+from pathlib import Path
 from typing import Dict, Optional
 from datetime import datetime
 
@@ -12,7 +16,7 @@ from ai.llama_cpp_integration import LlamaCppIntegration, create_llama_cpp_modul
 
 
 class LLMRouter:
-    """Маршрутизатор запросов между OpenAI и локальной LLM."""
+    """Маршрутизатор запросов между локальными LLM и опциональным OpenAI."""
 
     def __init__(self, brain):
         self.brain = brain
@@ -23,8 +27,8 @@ class LLMRouter:
         self.ollama = None
         self.llama_cpp = None
 
-        # Режим работы
-        self.mode = "auto"  # auto, openai, ollama
+        # Режим работы: auto (=локально), local, llama_cpp, ollama, openai
+        self.mode = "auto"
         self.current_provider = None
 
         # Сетевой статус (кешируется на 30 секунд)
@@ -105,88 +109,60 @@ class LLMRouter:
     # === ЧАТ ===
 
     def chat(self, message: str, context: str = "") -> Dict:
-        """Отправка запроса с автоматическим выбором провайдера по сети."""
+        """Отправка запроса: приоритет локальных LLM (без API ключей)."""
 
         # Принудительный режим openai
         if self.mode == "openai":
-            if self.openai:
+            if self.openai and self._check_openai_key():
                 return self.openai.chat(message, context)
-            else:
-                return {"status": "error", "message": "OpenAI недоступен (режим принудительно открыт)"}
+            return {"status": "error", "message": "OpenAI недоступен (режим принудительно открыт)"}
 
         # Принудительный режим ollama
-        elif self.mode == "ollama":
+        if self.mode == "ollama":
             if self.ollama and self.ollama.is_available:
                 return self.ollama.chat(message, context)
-            else:
-                return {"status": "error", "message": "Ollama недоступен (режим принудительно открыт)"}
+            return {"status": "error", "message": "Ollama недоступен (режим принудительно открыт)"}
 
         # Принудительный режим llama.cpp
-        elif self.mode == "llama_cpp":
+        if self.mode in ("llama_cpp", "local"):
             if self.llama_cpp and self.llama_cpp.is_ready():
+                self.current_provider = "llama_cpp"
                 return self.llama_cpp.chat(message, context)
-            else:
+            if self.mode == "llama_cpp":
                 return {"status": "error", "message": "llama.cpp модель не загружена (укажите model_path в конфиге)"}
+            # local: дальше пробуем Ollama
 
-        # Автоматический режим
-        else:
-            network = self._check_network()
+        # auto / local: локальные LLM первыми, интернет не требуется
+        if self.llama_cpp and self.llama_cpp.is_ready():
+            self.current_provider = "llama_cpp"
+            result = self.llama_cpp.chat(message, context)
+            if result.get("status") == "ok":
+                self.logger.info("LLM: используется llama.cpp (локально)")
+                return result
+            self.logger.warning(f"llama.cpp ошибка: {result.get('message')}, переход на Ollama")
 
-            # ---- Есть интернет: приоритет OpenAI ----
-            if network:
-                if self.openai and self._check_openai_key():
-                    self.current_provider = "openai"
-                    result = self.openai.chat(message, context)
-                    if result.get("status") == "ok":
-                        self.logger.info("LLM: сеть доступна, используется OpenAI")
-                        return result
-                    self.logger.warning(f"OpenAI ошибка: {result.get('message')}, переход на локальные LLM")
+        if self.ollama and self.ollama.is_available:
+            self.current_provider = "ollama"
+            result = self.ollama.chat(message, context)
+            if result.get("status") == "ok":
+                self.logger.info("LLM: используется Ollama (локально)")
+                return result
+            self.logger.warning(f"Ollama ошибка: {result.get('message')}")
 
-                if self.llama_cpp and self.llama_cpp.is_ready():
-                    self.current_provider = "llama_cpp"
-                    result = self.llama_cpp.chat(message, context)
-                    self.logger.info("LLM: используется llama.cpp (локально)")
-                    return result
+        # Опционально: OpenAI, только если пользователь сам задал ключ
+        if self.openai and self._check_openai_key():
+            self.current_provider = "openai"
+            result = self.openai.chat(message, context)
+            if result.get("status") == "ok":
+                return result
 
-                if self.ollama and self.ollama.is_available:
-                    self.current_provider = "ollama"
-                    result = self.ollama.chat(message, context)
-                    self.logger.info("LLM: сеть доступна, OpenAI ошибка, используется Ollama (фолбэк)")
-                    return result
-
-                return {
-                    "status": "error",
-                    "message": "Нет доступных LLM. OpenAI вернул ошибку, локальные LLM недоступны."
-                }
-
-            # ---- Нет интернета: приоритет локальных LLM ----
-            else:
-                self.logger.info("LLM: сеть недоступна, переключение на локальные LLM")
-
-                if self.llama_cpp and self.llama_cpp.is_ready():
-                    self.current_provider = "llama_cpp"
-                    result = self.llama_cpp.chat(message, context)
-                    if result.get("status") == "ok":
-                        return result
-                    self.logger.warning(f"llama.cpp ошибка: {result.get('message')}, переход на Ollama")
-
-                if self.ollama and self.ollama.is_available:
-                    self.current_provider = "ollama"
-                    result = self.ollama.chat(message, context)
-                    if result.get("status") == "ok":
-                        return result
-                    self.logger.warning(f"Ollama ошибка: {result.get('message')}, попытка авто-восстановления")
-
-                    restore = self.ollama.ensure_ollama_running()
-                    if restore["status"] == "ok":
-                        pull = self.ollama.ensure_model_available(self.ollama.model)
-                        if pull["status"] == "ok":
-                            return self.ollama.chat(message, context)
-
-                return {
-                    "status": "error",
-                    "message": "Нет интернета и локальные LLM недоступны. Установите модель для llama.cpp или Ollama."
-                }
+        return {
+            "status": "error",
+            "message": (
+                "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
+                "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
+            ),
+        }
 
     def _check_openai_key(self) -> bool:
         """Проверка наличия OpenAI API ключа."""
@@ -195,7 +171,7 @@ class LLMRouter:
 
     def set_mode(self, mode: str) -> Dict:
         """Установка режима работы."""
-        valid_modes = ["auto", "openai", "ollama", "llama_cpp"]
+        valid_modes = ["auto", "local", "openai", "ollama", "llama_cpp"]
 
         if mode not in valid_modes:
             return {
@@ -218,13 +194,22 @@ class LLMRouter:
             "status": "ok",
             "mode": self.mode,
             "current_provider": self.current_provider,
+            "local_only": self.mode in ("auto", "local", "llama_cpp", "ollama"),
             "network_available": self._check_network(),
             "openai_available": self.openai is not None and self._check_openai_key(),
             "ollama_available": self.ollama is not None and self.ollama.is_available if self.ollama else False,
             "ollama_installed": self.ollama.ollama_installed if self.ollama else False,
             "llama_cpp_available": self.llama_cpp is not None and self.llama_cpp.is_ready() if self.llama_cpp else False,
             "llama_cpp_installed": self.llama_cpp.llama_installed if self.llama_cpp else False,
-            "llama_cpp_model": self.llama_cpp.model_name if (self.llama_cpp and self.llama_cpp.model_name) else None,
+            "llama_cpp_model": (
+                self.llama_cpp.model_name
+                or (Path(self.llama_cpp.model_path).name
+                    if (self.llama_cpp and getattr(self.llama_cpp, "model_path", "")) else None)
+            ) if self.llama_cpp else None,
+            "llama_cpp_gpu_layers": getattr(self.llama_cpp, "n_gpu_layers", None) if self.llama_cpp else None,
+            "llama_cpp_cpu_only": getattr(self.llama_cpp, "cpu_only", False) if self.llama_cpp else False,
+            "llama_cpp_threads": getattr(self.llama_cpp, "n_threads", None) if self.llama_cpp else None,
+            "llama_cpp_tokens_per_sec": getattr(self.llama_cpp, "last_tokens_per_sec", None) if self.llama_cpp else None,
         }
 
     def list_providers(self) -> Dict:

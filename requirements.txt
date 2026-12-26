@@ -59,6 +59,11 @@ pytesseract>=0.3.10,<1.0.0
 sounddevice>=0.4.6,<1.0.0
 scipy>=1.12.0,<2.0.0
 pygame>=2.5.0,<3.0.0
+# Оффлайн-синтез речи J.A.R.V.I.S. (Piper, британский/русский мужской голос)
+piper-tts>=1.9.0,<2.0.0
+# Локальная LLM (GGUF, полностью офлайн, без API ключей)
+# Windows: --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+llama-cpp-python>=0.3.0
 
 # ===== SYSTEM CONTROL =====
 pycaw>=20230407

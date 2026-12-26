@@ -1,6 +1,6 @@
 """
 JARVIS Ultimate - Главное окно интерфейса
-Живой интерфейс с анимациями в стиле Iron Man / J.A.R.V.I.S
+Живой голографический интерфейс J.A.R.V.I.S. с круглой голограммой Джарвиса
 """
 
 import sys
@@ -10,6 +10,8 @@ import threading
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, Any
+
+from ui.jarvis_hologram import JarvisHologramWidget
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -28,127 +30,11 @@ except ImportError:
     PSUTIL_AVAILABLE = False
 
 
-class ArcReactorWidget(QWidget):
-    """Дуговой реактор JARVIS - центральный анимированный элемент."""
-
-    status_changed = pyqtSignal(str)
+class ArcReactorWidget(JarvisHologramWidget):
+    """Голограмма J.A.R.V.I.S. — центральный анимированный элемент окна."""
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(240, 240)
-        self.rotation = 0
-        self.pulse = 0
-        self.status = "IDLE"
-        self.voice_active = False
-
-        # Анимационный таймер
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._animate)
-        self.timer.start(40)
-
-    def _animate(self):
-        self.rotation = (self.rotation + 3) % 360
-        self.pulse = (self.pulse + 2) % 100
-        self.update()
-
-    def set_status(self, status: str):
-        self.status = status
-        self.status_changed.emit(status)
-        self.update()
-
-    def set_voice_active(self, active: bool):
-        self.voice_active = active
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        center_x = self.width() // 2
-        center_y = self.height() // 2
-        radius = min(self.width(), self.height()) // 2 - 15
-
-        pulse = math.sin(self.pulse * 0.1) * 0.3 + 0.7
-
-        # Внешнее свечение (дыхание)
-        glow = QRadialGradient(center_x, center_y, radius * 1.4)
-        glow.setColorAt(0, QColor(0, 255, 255, int(60 * pulse)))
-        glow.setColorAt(0.5, QColor(0, 150, 255, int(30 * pulse)))
-        glow.setColorAt(1, QColor(0, 100, 200, 0))
-        painter.setBrush(QBrush(glow))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(center_x - radius * 1.4, center_y - radius * 1.4,
-                            radius * 2.8, radius * 2.8)
-
-        # Внешнее кольцо
-        pen = QPen(QColor(0, 255, 255, 180))
-        pen.setWidth(3)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(center_x - radius, center_y - radius, radius * 2, radius * 2)
-
-        # Вращающиеся сегменты
-        painter.save()
-        painter.translate(center_x, center_y)
-        painter.rotate(self.rotation)
-
-        for i in range(8):
-            angle = math.radians(i * 45)
-            seg_color = QColor(0, 255, 255, 100 if i % 2 == 0 else 40)
-            painter.setPen(QPen(seg_color, 4))
-            painter.drawLine(
-                int(radius * 0.7 * math.cos(angle)),
-                int(radius * 0.7 * math.sin(angle)),
-                int(radius * 0.9 * math.cos(angle)),
-                int(radius * 0.9 * math.sin(angle))
-            )
-        painter.restore()
-
-        # Среднее кольцо (пунктир, вращается в обратную сторону)
-        painter.save()
-        painter.translate(center_x, center_y)
-        painter.rotate(-self.rotation * 1.3)
-
-        pen = QPen(QColor(0, 191, 255, 120))
-        pen.setWidth(2)
-        pen.setStyle(Qt.DashLine)
-        painter.setPen(pen)
-        painter.drawEllipse(-radius * 0.6, -radius * 0.6, radius * 1.2, radius * 1.2)
-        painter.restore()
-
-        # Внутреннее свечение и центральный круг
-        center_glow = QRadialGradient(center_x, center_y, radius * 0.35)
-        center_glow.setColorAt(0, QColor(255, 255, 255, 220))
-        center_glow.setColorAt(0.4, QColor(0, 255, 255, 150))
-        center_glow.setColorAt(1, QColor(0, 191, 255, 60))
-
-        painter.setBrush(QBrush(center_glow))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(center_x - radius * 0.35, center_y - radius * 0.35,
-                            radius * 0.7, radius * 0.7)
-
-        # Центральная точка
-        center_pulse = QRadialGradient(center_x, center_y, radius * 0.15)
-        center_pulse.setColorAt(0, QColor(255, 255, 255, 255))
-        center_pulse.setColorAt(1, QColor(0, 255, 255, 100))
-        painter.setBrush(QBrush(center_pulse))
-        painter.drawEllipse(center_x - radius * 0.15, center_y - radius * 0.15,
-                            radius * 0.3, radius * 0.3)
-
-        # Статус текст
-        painter.setPen(QPen(QColor(0, 255, 255)))
-        font = QFont("Arial", 9, QFont.Bold)
-        painter.setFont(font)
-        painter.drawText(self.rect(), Qt.AlignCenter, self.status)
-
-        # Голосовая активность индикатор
-        if self.voice_active:
-            voice_glow = QRadialGradient(center_x, center_y, radius * 1.1)
-            voice_glow.setColorAt(0, QColor(0, 255, 0, int(80 * pulse)))
-            voice_glow.setColorAt(1, QColor(0, 255, 0, 0))
-            painter.setBrush(QBrush(voice_glow))
-            painter.drawEllipse(center_x - radius * 1.1, center_y - radius * 1.1,
-                                radius * 2.2, radius * 2.2)
+        super().__init__(parent, size=240, show_status=True)
 
 
 class StatusIndicator(QWidget):
@@ -729,6 +615,8 @@ class MainWindow(QMainWindow):
                 response = result.get('message', str(result)) if isinstance(result, dict) else str(result)
                 self.command_panel.add_command("", response)
                 self.set_status("ГОТОВ")
+                if hasattr(self.brain, "speak"):
+                    self.brain.speak(response)
             except Exception as e:
                 self.command_panel.add_command("", f"Ошибка: {e}")
                 self.set_status("ОШИБКА")
@@ -752,12 +640,20 @@ class MainWindow(QMainWindow):
 
 def run_interface(brain=None):
     """Запуск графического интерфейса JARVIS."""
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("JARVIS Ultimate")
     app.setApplicationVersion("2.0.0")
 
     font = QFont("Arial", 10)
     app.setFont(font)
+
+    # HUD-окно можно создать только после QApplication
+    if brain is not None and getattr(brain, "hud", None) is None:
+        try:
+            from hud.jarvis_hud import JarvisHUD
+            brain.hud = JarvisHUD(brain)
+        except Exception:
+            pass
 
     window = MainWindow(brain)
     window.show()

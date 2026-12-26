@@ -11,10 +11,25 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 - **Pixel Eyes** — GUI автоматизация для игр и приложений без API (OCR + template matching)
 - **Hybrid Intent System** — быстрые локальные правила + AI fallback для сложных запросов
 - **Sub-Agent Orchestration** — управление подзадачами через других агентов
+- **AI Game / Desktop Agent** — ИИ-агент следит за экраном и управляет мышью/клавиатурой
+  (цикл «скриншот → решение LLM vision → действие pyautogui»). Команды: «играй в <задачу>»,
+  «статус игры», «останови игру»; по умолчанию требует подтверждения («подтвердить»/«отмена»).
+  Работает **полностью офлайн**: локальная GGUF-модель (llama.cpp) + OCR-элементы экрана;
+  облачный vision — опционально, только если задан `OPENAI_API_KEY`.
+- **Обучение команд** — «научись команде <фраза> = <категория>», «создай алиас <алиас> = <команда>»,
+  «статус обучения», «анализ паттернов» (AdaptiveMLEngine, PatternRecognizer, UserProfile)
+- **Характер J.A.R.V.I.S.** (`ai/jarvis_persona.py`): единый few-shot промпт для всех LLM,
+  фирменные реплики («Слушаю, Сэр», «Готово, Сэр», «Всегда к вашим услугам, Сэр»),
+  приветствие при старте, доклад «доложи обстановку», утренний и вечерний доклады,
+  алерты в стиле Джарвиса (нагрузка/батарея/диск) с антиспам-кулдауном.
 
 ### 🎤 Голосовое управление
 - **Wake Word Detection** — активация по голосовой команде "Привет, Джарвис"
 - **Streaming TTS** — потоковый синтез речи с началом воспроизведения до завершения генерации
+- **Голос J.A.R.V.I.S. (оффлайн)** — Piper TTS с британским мужским голосом (`en_GB-alan-medium`)
+  и русским мужским (`ru_RU-dmitri-medium`); голос выбирается по `voice.language`.
+  Модели скачиваются командой `python scripts/setup_models.py` (или `python -m piper.download_voices en_GB-alan-medium --download-dir models/tts`).
+  Сообщения озвучиваются асинхронно в фоне, не блокируя окно и команды.
 - **Поддержка OpenAI Whisper** — точное распознавание речи
 
 ### 🌐 Автоматизация
@@ -24,7 +39,11 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 
 ### 📊 Мониторинг
 - **Live Dashboard** — веб-панель мониторинга в реальном времени (CPU, RAM, Disk, Network)
-- **WebSocket Server** — подключение мобильного приложения через QR-код
+- **WebSocket Server** — подключение мобильного приложения через QR-код; постоянное
+  соединение (долгоживущий токен устройства, автопереподключение, heartbeat)
+- **Mobile API (порт 8080)** — задачи, push-доклады на телефон («Сэр, браузер запущено»)
+- **Сохранение запросов/задач** — `core/task_store.py` → `data/tasks.json`; команды
+  «мои задачи», «список задач», «последние запросы»
 - **System Metrics** — отслеживание производительности системы
 
 ### 🔌 Интеграции
@@ -39,7 +58,8 @@ JARVIS Ultimate — это продвинутый AI-ассистент, вдо�
 ### Требования
 - Python 3.10+
 - Windows 10/11 (основная платформа)
-- OpenAI API ключ
+- API-ключи **не требуются**: ИИ (llama.cpp GGUF), голос (Piper) и агент работают офлайн.
+  `OPENAI_API_KEY` нужен только если вы сознательно хотите облачный fallback.
 
 ### Быстрая установка
 
@@ -59,9 +79,11 @@ pip install -r requirements.txt
 # Установка Playwright для автоматизации браузера
 playwright install chromium
 
-# Настройка переменных окружения
+# Скачивание офлайн-моделей: голос Piper, локальная LLM (GGUF), OCR/wake-word
+python scripts/setup_models.py
+
+# Настройка переменных окружения (опционально, только для облачных функций)
 cp .env.example .env
-# Отредактируйте .env и добавьте ваш OpenAI API ключ
 ```
 
 ### Запуск
@@ -114,7 +136,20 @@ python main.py
 ## ⚙️ Конфигурация
 
 Основные настройки в `config.json`:
-- `ai.provider` — провайдер AI (openai, ollama)
+- `ai.provider` — `local` (по умолчанию, офлайн через llama.cpp), `ollama`, `openai`
+- `ai.llama_cpp.model_path` — путь к GGUF-модели; при `n_gpu_layers: "auto"` и
+  `n_threads: "auto"` слои GPU/потоки подбираются под железо (`ai/hardware_profile.py`)
+- `ai.llama_cpp.max_ram_gb` — бюджет RAM под модель; `python scripts/setup_models.py --llm qwen2.5-14b`
+- `ai.llama_cpp.cpu_only: true` — не использовать VRAM вообще (0 слоёв на GPU, видеокарта остаётся
+  свободной; модель считает CPU i7-14700). Уберите/поставьте `false` для ускорения на GPU.
+- `ai.llama_cpp.lazy_load: true` — модель не висит в RAM постоянно, грузится при первом запросе.
+- `gaming_mode.*` — **игровой (экономичный) режим**: команды «игровой режим» / «режим игры» /
+  «тихий режим» / «не мешай». JARVIS **остаётся на связи** (голос, HUD, чат работают), но
+  переходит в лёгкий профиль: меньше потоков (`n_threads`), короче контекст (`n_ctx`),
+  короче история; опционально — модель поменьше (`small_model_path`). Тяжёлый фон
+  (мониторинг, проактивные уведомления, ИИ-агент) приостанавливается. «Обычный режим» возвращает всё.
+  Для полного отключения (как раньше) — `unload_llm: true`, `pause_voice: true`, `pause_hud: true`.
+- `game_agent.enabled/require_confirmation/max_steps` — настройки ИИ-агента
 - `ai.model` — модель (gpt-4, llama3.2, etc.)
 - `voice.enabled` — включить голос
 - `voice.language` — язык (ru-RU, en-US)
@@ -130,9 +165,9 @@ NEWS_API_KEY=your_key_here
 
 ## 🏗️ Сборка установщика Windows
 
-Иконки для Windows и Android генерируются в едином стиле командой
-`python generate_app_icons.py`; дополнительные зависимости не требуются.
-Android PNG-иконки и adaptive icon XML сохраняются в `mobile-app/android/app/src/main/res`.
+Иконки для Windows и Android уже включены в репозиторий в стиле голограммы
+J.A.R.V.I.S.: `assets/jarvis.ico`, `assets/jarvis.png` и PNG/adaptive icon XML
+в `mobile-app/android/app/src/main/res`.
 
 ### Требования для сборки
 - Python 3.10+

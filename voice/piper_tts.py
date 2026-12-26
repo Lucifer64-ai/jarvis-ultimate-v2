@@ -1,66 +1,160 @@
 """
 Piper TTS Integration для JARVIS — оффлайн синтез речи.
+
+Основной путь: Python-пакет ``piper-tts`` (``PiperVoice``) — работает без
+внешнего бинарника, в том числе в собранном exe.
+Fallback: CLI ``piper`` (если установлен отдельно).
 """
 
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
+import wave
 from pathlib import Path
 from typing import Dict, Optional
+
+
+# Голос по умолчанию — британский мужской (манера J.A.R.V.I.S.)
+DEFAULT_VOICE_NAME = "en_GB-alan-medium"
 
 
 class PiperTTS:
     def __init__(self, brain):
         self.brain = brain
         self.logger = brain.logger
-        config = brain.config.get("tts", {}).get("piper", {})
+        config = brain.config.get("tts", {}).get("piper", {}) or {}
         self.enabled = config.get("enabled", True)
-        self.model_path = config.get("model_path", "")
+        self.model_path = config.get("model_path", "") or ""
         self.model_dir = Path(config.get("model_dir", "models/tts"))
         self.sample_rate = config.get("sample_rate", 16000)
         self.length_scale = config.get("length_scale", 1.0)
         self.noise_scale = config.get("noise_scale", 0.667)
         self.noise_w = config.get("noise_w", 0.8)
         self.sentence_silence = config.get("sentence_silence", 0.0)
+        self.volume = config.get("volume", 1.0)
 
-        self._piper_bin = None
+        self._piper_bin: Optional[str] = None
+        self._voice = None          # PiperVoice (in-process API)
         self._available = False
         self._init()
 
+    # ---------- инициализация ----------
     def _init(self):
         self.model_dir.mkdir(parents=True, exist_ok=True)
-        self._piper_bin = self._find_piper()
-        if not self._piper_bin:
-            self.logger.warning("Piper бинарник не найден. github.com/rhasspy/piper")
+        if not self.enabled:
             return
+
         if not self.model_path:
-            self.model_path = self._find_model()
-        if self._piper_bin and self.model_path and Path(self.model_path).exists():
+            self.model_path = self._find_model() or ""
+        else:
+            self.model_path = self._resolve_path(self.model_path)
+
+        if not self.model_path or not Path(self.model_path).exists():
+            self.logger.warning(
+                "Piper: модель не найдена в %s. Запустите: python scripts/setup_models.py",
+                self.model_dir,
+            )
+            return
+
+        # 1) in-process API (piper-tts)
+        if self._init_api():
             self._available = True
-            self.logger.info(f"Piper TTS готов: {Path(self.model_path).name}")
+            self.logger.info("Piper TTS готов (API): %s", Path(self.model_path).name)
+            return
+
+        # 2) CLI fallback
+        self._piper_bin = self._find_piper()
+        if self._piper_bin:
+            self._available = True
+            self.logger.info("Piper TTS готов (CLI): %s", Path(self.model_path).name)
+        else:
+            self.logger.warning(
+                "Piper: не найден ни пакет piper-tts, ни бинарник piper. "
+                "Установите: pip install piper-tts"
+            )
+
+    def _init_api(self) -> bool:
+        try:
+            from piper import PiperVoice, SynthesisConfig  # type: ignore
+        except Exception:
+            try:
+                from piper_tts import PiperVoice, SynthesisConfig  # type: ignore
+            except Exception:
+                return False
+        try:
+            self._voice = PiperVoice.load(self.model_path)
+            self._syn_config_cls = SynthesisConfig
+            return True
+        except Exception as e:
+            self.logger.warning(f"Piper API не загрузился: {e}")
+            self._voice = None
+            return False
 
     def _find_piper(self) -> Optional[str]:
-        import shutil
-        for name in ("piper", "piper-tts", "piper.exe"):
+        for name in ("piper", "piper-tts", "piper.exe", "piper-tts.exe"):
             p = shutil.which(name)
             if p:
                 return p
-        for p in ("/usr/local/bin/piper", "/usr/bin/piper", str(Path.home() / ".local/bin/piper")):
-            if Path(p).exists() and os.access(p, os.X_OK):
-                return p
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates = [
+            exe_dir / "piper.exe",
+            exe_dir / "piper",
+            exe_dir / "Scripts" / "piper.exe",
+            Path.home() / ".local" / "bin" / "piper",
+            Path("/usr/local/bin/piper"),
+            Path("/usr/bin/piper"),
+        ]
+        for p in candidates:
+            if p.is_file():
+                return str(p)
         return None
+
+    def _resolve_path(self, raw: str) -> str:
+        p = Path(raw)
+        if p.is_absolute():
+            return str(p)
+        for base in (Path.cwd(), self.model_dir, Path(__file__).resolve().parent.parent):
+            cand = (base / raw) if not p.exists() else p
+            if cand.exists():
+                return str(cand.resolve())
+        return raw
 
     def _find_model(self) -> Optional[str]:
         if not self.model_dir.exists():
             return None
-        files = list(self.model_dir.rglob("*.onnx"))
+        files = sorted(self.model_dir.rglob("*.onnx"))
         if not files:
             return None
-        for f in files:
-            if "ru" in f.name.lower() or "russian" in f.name.lower():
-                return str(f)
-        return str(files[0])
 
+        lang = str((self.brain.config.get("voice", {}) or {}).get("language", "ru-RU")).lower()
+        prefer_ru = lang.startswith("ru")
+
+        def _score(f: Path):
+            name = f.name.lower()
+            if prefer_ru:
+                if name.startswith("ru") and ("dmitri" in name or "ruslan" in name or "denis" in name):
+                    return 0
+                if name.startswith("ru"):
+                    return 1
+                if "en_gb" in name and "alan" in name:
+                    return 2
+                return 5
+            # English mode: британский мужской голос (манера J.A.R.V.I.S.)
+            if "en_gb" in name and ("alan" in name or "male" in name or "vctk" in name):
+                return 0
+            if "en_gb" in name:
+                return 1
+            if name.startswith("ru") and ("dmitri" in name or "ruslan" in name):
+                return 2
+            if name.startswith("ru"):
+                return 3
+            return 4
+
+        return str(sorted(files, key=_score)[0])
+
+    # ---------- синтез ----------
     def is_available(self) -> bool:
         return self._available and self.enabled
 
@@ -68,18 +162,13 @@ class PiperTTS:
         if not self.is_available():
             return {"status": "error", "message": "Piper TTS недоступен"}
         try:
-            out_wav = output_wav or str(Path(tempfile.gettempdir()) / f"jarvis_tts_{os.getpid()}.wav")
-            cmd = [
-                self._piper_bin, "--model", self.model_path,
-                "--output_file", out_wav,
-                "--length_scale", str(self.length_scale),
-                "--noise_scale", str(self.noise_scale),
-                "--noise_w", str(self.noise_w),
-                "--sentence_silence", str(self.sentence_silence),
-            ]
-            result = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=30)
-            if result.returncode != 0:
-                return {"status": "error", "message": result.stderr[:200]}
+            out_wav = output_wav or str(
+                Path(tempfile.gettempdir()) / f"jarvis_tts_{os.getpid()}.wav"
+            )
+            if self._voice is not None:
+                self._synthesize_api(text, out_wav)
+            else:
+                self._synthesize_cli(text, out_wav)
             self._play_wav(out_wav)
             return {"status": "ok", "message": text, "wav_file": out_wav, "engine": "piper"}
         except subprocess.TimeoutExpired:
@@ -87,17 +176,80 @@ class PiperTTS:
         except Exception as e:
             return {"status": "error", "message": str(e)}
 
+    def synthesize_to_wav(self, text: str, output_wav: str) -> Dict:
+        """Только синтез в WAV без воспроизведения."""
+        if not self.is_available():
+            return {"status": "error", "message": "Piper TTS недоступен"}
+        try:
+            if self._voice is not None:
+                self._synthesize_api(text, output_wav)
+            else:
+                self._synthesize_cli(text, output_wav)
+            return {"status": "ok", "wav_file": output_wav}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    def _synthesize_api(self, text: str, out_wav: str):
+        kwargs = {
+            "length_scale": self.length_scale,
+            "noise_scale": self.noise_scale,
+            "noise_w_scale": self.noise_w,
+            "sentence_silence": self.sentence_silence,
+            "volume": self.volume,
+        }
+        syn_config = None
+        try:
+            syn_config = self._syn_config_cls(**kwargs)
+        except TypeError:
+            # старые версии piper-tts: меньше параметров
+            try:
+                syn_config = self._syn_config_cls(
+                    length_scale=self.length_scale,
+                    noise_scale=self.noise_scale,
+                    noise_w_scale=self.noise_w,
+                )
+            except Exception:
+                syn_config = None
+        with wave.open(out_wav, "wb") as wav_file:
+            self._voice.synthesize_wav(text, wav_file, syn_config=syn_config)
+
+    def _synthesize_cli(self, text: str, out_wav: str):
+        cmd = [
+            self._piper_bin, "--model", self.model_path,
+            "--output_file", out_wav,
+            "--length_scale", str(self.length_scale),
+            "--noise_scale", str(self.noise_scale),
+            "--noise_w", str(self.noise_w),
+            "--sentence_silence", str(self.sentence_silence),
+        ]
+        result = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "piper error")[:200])
+
+    # ---------- воспроизведение ----------
     def _play_wav(self, wav_path: str):
         try:
-            import shutil
             if os.name == "nt":
-                subprocess.Popen(["powershell", "-c", f"(New-Object Media.SoundPlayer '{wav_path}').PlaySync()"],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    import winsound
+                    winsound.PlaySound(wav_path, winsound.SND_FILENAME)
+                    return
+                except Exception:
+                    pass
+                subprocess.Popen(
+                    ["powershell", "-c",
+                     f"(New-Object Media.SoundPlayer '{wav_path}').PlaySync()"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
             else:
-                for player in ("aplay", "afplay", "paplay"):
+                for player in ("paplay", "aplay", "afplay", "ffplay"):
                     if shutil.which(player):
-                        subprocess.Popen([player, wav_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        break
+                        if player == "ffplay":
+                            args = [player, "-nodisp", "-autoexit", "-loglevel", "quiet", wav_path]
+                        else:
+                            args = [player, wav_path]
+                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        return
         except Exception:
             pass
 

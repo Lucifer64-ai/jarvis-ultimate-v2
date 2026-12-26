@@ -36,6 +36,18 @@ _add_data('../plugins', 'plugins')
 _add_data('../hardware', 'hardware')
 _add_data('../data', 'data')
 _add_data('../assets', 'assets')
+_add_data('../models', 'models')
+
+# Данные пакета piper-tts (espeak-ng-data) для оффлайн-синтеза речи
+try:
+    from PyInstaller.utils.hooks import collect_data_files
+    for _pkg in ('piper_tts',):
+        try:
+            datas.extend(collect_data_files(_pkg))
+        except Exception:
+            pass
+except Exception:
+    pass
 
 # Иконка — создаем если нет
 icon_path = os.path.join(assets_dir, 'jarvis.ico')
@@ -66,6 +78,12 @@ a = Analysis(
         'speech_recognition',
         'pyttsx3.drivers',
         'pyttsx3.drivers.sapi5',
+        'piper',
+        'piper_tts',
+        'piper_tts.__main__',
+        'onnxruntime',
+        'llama_cpp',
+        'llama_cpp.llama_chat_format',
         # System monitoring
         'psutil',
         'cpuinfo',
@@ -151,6 +169,7 @@ a = Analysis(
         'core.brain',
         'core.config',
         'core.websocket_server',
+        'core.task_store',
         'core.qr_connection',
         'core.event_bus',
         'core.plugin_manager',
@@ -191,6 +210,9 @@ a = Analysis(
         'modules.windows_integration',
         'ai',
         'ai.vision',
+        'ai.game_agent',
+        'ai.hardware_profile',
+        'ai.jarvis_persona',
         'ai.pixel_eyes',
         'ai.wake_word',
         'ai.browser_automation',
@@ -216,11 +238,16 @@ a = Analysis(
         'ai.voice_enhancer',
         'ui',
         'ui.main_window',
+        'ui.jarvis_hologram',
         'ui.holographic_hud',
+        'ui.hud',
         'ui.tray',
         'ui.settings_window',
         'ui.notifications',
         'ui.env_editor',
+        'hud',
+        'hud.jarvis_hud',
+        'hud.holographic_ui',
         'voice',
         'voice.recognizer',
         'voice.speaker',

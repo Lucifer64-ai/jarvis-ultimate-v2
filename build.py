@@ -44,13 +44,21 @@ class Builder:
             print(f"   Removed: {installer_output}")
 
     def create_assets(self):
-        """Create desktop and Android launcher icons."""
-        print("[INFO] Generating application icons...")
-        subprocess.run(
-            [sys.executable, str(self.project_root / "generate_app_icons.py")],
-            cwd=self.project_root,
-            check=True,
-        )
+        """Проверить наличие статических иконок (генератор не используется)."""
+        print("[INFO] Checking application icons...")
+        required = [
+            self.project_root / "assets" / "jarvis.ico",
+            self.project_root / "assets" / "jarvis.png",
+        ]
+        missing = [str(path) for path in required if not path.is_file()]
+        if missing:
+            self._create_default_icon(self.project_root / "assets" / "jarvis.ico")
+        for path in required:
+            if path.is_file():
+                size_kb = path.stat().st_size / 1024
+                print(f"   [OK] Icon: {path.relative_to(self.project_root)} ({size_kb:.1f} KB)")
+            else:
+                print(f"   ⚠️ [WARN] Icon missing: {path.relative_to(self.project_root)}")
 
     def _create_default_icon(self, icon_path: Path):
         """Create a simple JARVIS icon using PIL"""
@@ -219,30 +227,34 @@ class Builder:
             return False
 
     def prepare_installer_files(self, create_internal_zip: bool = False):
-        """Prepare files for Inno Setup installer (launcher only, _internal downloaded at install time)"""
+        """Prepare files for Inno Setup installer.
+
+        Полный self-contained пакет: launcher + _internal + конфиги. Установщик
+        ставит всё офлайн, без скачивания при установке.
+        """
         print("[INFO] Preparing installer package...")
-        
+
         # Create package directory structure
         package_dir = self.installer_dir / "package"
         if package_dir.exists():
             shutil.rmtree(package_dir)
         package_dir.mkdir(parents=True)
-        
-        # Copy only launcher and minimal files (not _internal)
+
         dist_jarvis = self.dist_dir / "JARVIS"
-        if dist_jarvis.exists():
-            for item in dist_jarvis.iterdir():
-                if item.is_file():
-                    shutil.copy2(item, package_dir / item.name)
-                    print(f"   Copied: {item.name}")
-                elif item.name != "_internal":  # Skip _internal - will be downloaded
-                    shutil.copytree(item, package_dir / item.name, dirs_exist_ok=True)
-                    print(f"   Copied dir: {item.name}")
-            print(f"   [OK] Copied launcher files from {dist_jarvis}")
-        else:
+        if not dist_jarvis.exists():
             print(f"[ERROR] Distribution directory not found: {dist_jarvis}")
+            print("   Сначала соберите exe: python build.py --only-exe")
             return False
-        
+
+        for item in dist_jarvis.iterdir():
+            if item.is_file():
+                shutil.copy2(item, package_dir / item.name)
+                print(f"   Copied: {item.name}")
+            else:
+                shutil.copytree(item, package_dir / item.name, dirs_exist_ok=True)
+                print(f"   Copied dir: {item.name}")
+        print(f"   [OK] Copied application files from {dist_jarvis}")
+
         # Copy root-level config files (config.json, .env.example, README.md)
         for root_file in ["config.json", ".env.example", "README.md"]:
             src = self.project_root / root_file
@@ -252,16 +264,16 @@ class Builder:
                 print(f"   Copied: {root_file}")
             else:
                 print(f"   ⚠️ Not found: {root_file}")
-        
+
         # Ensure required directories exist
         for dir_name in ["data", "logs", "plugins", "models", "backups"]:
             (package_dir / dir_name).mkdir(exist_ok=True)
             print(f"   Created dir: {dir_name}")
-        
+
         # Optionally create JARVIS_internal.zip for GitHub Releases
         if create_internal_zip:
             self.create_internal_zip(package_dir)
-        
+
         print(f"[OK] Installer package ready: {package_dir}")
         return True
     
@@ -415,18 +427,24 @@ def main():
     parser.add_argument("--fix-version-info", action="store_true", help="Patch PyInstaller versioninfo.py to support Windows version metadata (fixes TypeError with multiple StringTables)")
     
     args = parser.parse_args()
-    
+
     project_root = Path(__file__).parent.absolute()
     builder = Builder(project_root)
-    
+
     if args.only_installer:
-        builder.prepare_installer_files(create_internal_zip=args.create_internal_zip)
+        ok = builder.prepare_installer_files(create_internal_zip=args.create_internal_zip)
+        if not ok:
+            sys.exit(1)
         # Do NOT run build_installer() here - CI workflow runs ISCC directly
         print("[INFO] Installer package prepared. Run ISCC separately to build installer.")
     elif args.only_exe:
-        builder.build_executable(clean=args.clean, debug=args.debug, fix_version_info=args.fix_version_info)
+        ok = builder.build_executable(clean=args.clean, debug=args.debug, fix_version_info=args.fix_version_info)
+        if not ok:
+            sys.exit(1)
     else:
-        builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer, create_internal_zip=args.create_internal_zip, fix_version_info=args.fix_version_info)
+        ok = builder.build_all(clean=args.clean, debug=args.debug, skip_installer=args.skip_installer, create_internal_zip=args.create_internal_zip, fix_version_info=args.fix_version_info)
+        if not ok:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

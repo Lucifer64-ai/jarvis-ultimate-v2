@@ -82,13 +82,17 @@ Creates installer from existing `dist\JARVIS` folder
 ### Executable (PyInstaller)
 - All Python modules: `core`, `modules`, `ai`, `voice`, `ui`, `automation`, `smart_home`, `mobile`, `agents`, `hardware`, `scripts`
 - Configuration: `config.json`, `.env.example`, `README.md`
-- Assets: `assets\jarvis.ico` (auto-generated if missing)
+- Assets: `assets\jarvis.ico` (bundled static J.A.R.V.I.S. icon)
 - Version info: `build\version_info.txt`
 - Hidden imports for all dependencies
 
 ### Installer (Inno Setup)
-- All files from `dist\JARVIS\`
+- Offline self-contained setup: includes `JARVIS.exe`, `_internal\` (PyInstaller runtime), `config.json`, `.env.example`, `README.md`
+- Does not download anything at install time
 - Creates directories: `data`, `logs`, `plugins`, `models`, `backups`
+- Start Menu shortcuts + installer icon from `assets\jarvis.ico`
+- Preserves existing `config.json` on reinstall (`onlyifdoesntexist`)
+- Installed app runs without Python on the machine
 - Start Menu shortcuts
 - Optional Desktop shortcut
 - Optional Quick Launch shortcut (Windows 7 and below)
@@ -119,8 +123,7 @@ python build.py --clean
 - Add missing imports to hiddenimports list
 
 ### Icon not showing
-- Ensure `assets/jarvis.ico` exists
-- Or let build.py auto-generate one (requires Pillow)
+- Ensure `assets/jarvis.ico` exists (bundled in the repository)
 
 ### UPX compression fails
 ```cmd

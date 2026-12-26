@@ -40,6 +40,8 @@ logs/
 # Models
 models/*.pkl
 models/*.joblib
+models/tts/*.onnx
+models/tts/*.onnx.json
 
 # Data
 data/
@@ -50,3 +52,4 @@ plugins/
 mobile-app/node_modules/
 mobile-app/.expo/
 mobile-app/dist/
+models/llm/*.gguf

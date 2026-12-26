@@ -28,6 +28,28 @@ except ImportError:
     _QR_AVAILABLE = False
 
 
+def _openai_api_key(brain) -> str:
+    """Ключ OpenAI: .env (Config.openai_api_key) -> окружение -> config.json."""
+    try:
+        return (
+            brain.config.openai_api_key
+            or brain.config.get_env("OPENAI_API_KEY")
+            or brain.config.get("ai.api_key", "")
+            or ""
+        )
+    except Exception:
+        return ""
+
+
+def _gui_available() -> bool:
+    """Можно ли запускать Qt GUI (есть ли дисплей/платформа)."""
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return os.environ["QT_QPA_PLATFORM"] != ""
+    if os.name == "nt" or sys.platform == "darwin":
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def enable_windows_autostart():
     """Включить автозапуск JARVIS при включении ПК (Windows)."""
     if os.name != "nt":
@@ -88,6 +110,7 @@ def main():
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             ws_server = create_websocket_server(brain)
+            brain.ws_server = ws_server
             loop.run_until_complete(ws_server.start())
 
         if _WEBSOCKET_AVAILABLE:
@@ -98,13 +121,23 @@ def main():
         else:
             print("⚠️ WebSocket сервер пропущен (модуль websockets не установлен)")
 
+        # Запуск мобильного HTTP/WS API (задачи, push-уведомления, команды)
+        try:
+            if brain.config.get("mobile.enabled", True):
+                from mobile.server import MobileServer
+                mobile_server = MobileServer(brain)
+                mobile_server.start_async()
+                print(f"✅ Mobile API запущен (порт {brain.config.mobile_api_port})")
+        except Exception as e:
+            print(f"⚠️ Mobile API не запущен: {e}")
+
         # Инициализация новых модулей (ленивые импорты —Some модули требуют Windows-специфичных библиотек)
         print("\n🚀 Инициализация новых модулей...")
 
         # Vision Module
         try:
             from ai.vision import VisionModule
-            brain.vision = VisionModule(api_key=brain.config.get('OPENAI_API_KEY', ''))
+            brain.vision = VisionModule(api_key=_openai_api_key(brain))
             print("✅ Vision Module инициализирован")
         except Exception as e:
             print(f"⚠️ Vision Module не инициализирован: {e}")
@@ -160,7 +193,7 @@ def main():
         # Streaming TTS
         try:
             from ai.streaming_tts import StreamingTTS
-            brain.streaming_tts = StreamingTTS(api_key=brain.config.get('OPENAI_API_KEY', ''))
+            brain.streaming_tts = StreamingTTS(api_key=_openai_api_key(brain))
             print("✅ Streaming TTS инициализирован")
         except Exception as e:
             print(f"⚠️ Streaming TTS не инициализирован: {e}")
@@ -261,7 +294,9 @@ def main():
         brain.start()
 
         # Запуск графического интерфейса JARVIS (живое окно с анимациями)
-        if brain.gui_enabled:
+        if brain.gui_enabled and not _gui_available():
+            print("⏭️ GUI недоступен (нет дисплея), запуск в консольном режиме")
+        if brain.gui_enabled and _gui_available():
             try:
                 from ui.main_window import run_interface
                 # GUI запускается в основном потоке (Qt требует это)
@@ -289,6 +324,8 @@ def main():
                         result = brain.process_command(text)
                         msg = result.get("message", "") if isinstance(result, dict) else str(result)
                         print(f"JARVIS: {msg}")
+                        if hasattr(brain, "speak"):
+                            brain.speak(msg)
                     except Exception as e:
                         print(f"Ошибка выполнения команды: {e}")
                 brain.stop()
@@ -312,6 +349,8 @@ def main():
                     result = brain.process_command(text)
                     msg = result.get("message", "") if isinstance(result, dict) else str(result)
                     print(f"JARVIS: {msg}")
+                    if hasattr(brain, "speak"):
+                        brain.speak(msg)
                 except Exception as e:
                     print(f"Ошибка выполнения команды: {e}")
             brain.stop()
