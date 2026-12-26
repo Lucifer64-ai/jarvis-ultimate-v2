@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, StyleSheet, Alert, TouchableOpacity } from 'react-native';
+import {
+  View, Text, TextInput, StyleSheet, Alert, TouchableOpacity,
+  ScrollView, KeyboardAvoidingView, Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import connection from '../services/connection';
+import { colors, common, spacing, radius } from '../theme';
 
 export default function QRScannerScreen({ navigation }) {
   const [qrDataText, setQrDataText] = useState('');
@@ -38,10 +44,13 @@ export default function QRScannerScreen({ navigation }) {
         ['auth_token', qrData.auth_token],
         ['server_tls', qrData.tls === true ? 'true' : 'false'],
       ]);
+      try {
+        await connection.connect({ ip: qrData.server_ip, port: String(qrData.server_port) });
+      } catch (e) { /* подключение попробует позже */ }
       Alert.alert(
         'Успешно!',
-        `Данные подключения сохранены для ${qrData.server_ip}:${qrData.server_port}`,
-        [{ text: 'OK', onPress: () => navigation.navigate('Home') }]
+        `Подключение сохранено: ${qrData.server_ip}:${qrData.server_port}`,
+        [{ text: 'OK', onPress: () => navigation.goBack() }]
       );
     } catch (error) {
       Alert.alert('Ошибка', `Не удалось сохранить подключение: ${error.message}`);
@@ -49,92 +58,41 @@ export default function QRScannerScreen({ navigation }) {
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.card}>
-        <Text style={styles.title}>Подключение к JARVIS</Text>
-        <Text style={styles.instructions}>
-          Скопируйте JSON-данные QR-кода с компьютера и вставьте их сюда.
-        </Text>
-        <TextInput
-          style={styles.input}
-          value={qrDataText}
-          onChangeText={setQrDataText}
-          placeholder='{"type":"jarvis_connection", ...}'
-          placeholderTextColor="#777"
-          multiline
-          autoCapitalize="none"
-          autoCorrect={false}
-          textAlignVertical="top"
-        />
-        <TouchableOpacity style={styles.connectButton} onPress={saveConnection}>
-          <Text style={styles.connectButtonText}>Сохранить подключение</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.cancelButton}
-          onPress={() => navigation.goBack()}
-        >
-          <Text style={styles.cancelButtonText}>Отмена</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
+    <SafeAreaView style={common.screen} edges={['bottom']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={common.content} keyboardShouldPersistTaps="handled">
+          <Text style={common.title}>Подключение</Text>
+          <Text style={common.subtitle}>Скопируйте JSON с компьютера (JARVIS → подключение по QR)</Text>
+
+          <View style={common.card}>
+            <Text style={styles.label}>JSON подключения</Text>
+            <TextInput
+              style={[common.input, styles.multiline]}
+              value={qrDataText}
+              onChangeText={setQrDataText}
+              placeholder='{"type":"jarvis_connection", ...}'
+              placeholderTextColor={colors.textDim}
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              textAlignVertical="top"
+            />
+            <TouchableOpacity style={common.button} onPress={saveConnection}>
+              <Text style={common.buttonText}>Сохранить и подключить</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => navigation.goBack()}>
+              <Text style={styles.cancelText}>Отмена</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0f0f1e',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  card: {
-    backgroundColor: '#1a1a2e',
-    borderRadius: 12,
-    padding: 20,
-  },
-  title: {
-    color: '#00d4ff',
-    fontSize: 22,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  instructions: {
-    color: '#fff',
-    fontSize: 14,
-    marginBottom: 12,
-  },
-  input: {
-    minHeight: 150,
-    backgroundColor: '#0f0f1e',
-    color: '#fff',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 16,
-    fontSize: 13,
-  },
-  connectButton: {
-    backgroundColor: '#00d4ff',
-    padding: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  connectButtonText: {
-    color: '#0f0f1e',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  cancelButton: {
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: '#ff4444',
-    padding: 14,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  cancelButtonText: {
-    color: '#ff6666',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
+  label: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6 },
+  multiline: { minHeight: 150, marginBottom: spacing.lg },
+  cancelBtn: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.sm },
+  cancelText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
 });

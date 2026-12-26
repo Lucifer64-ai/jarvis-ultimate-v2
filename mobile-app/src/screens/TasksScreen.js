@@ -1,18 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import connection from '../services/connection';
+import { colors, common, spacing, radius } from '../theme';
 
-/**
- * История запросов/задач: что говорили Джарвису, статус выполнения.
- * Хранится на ПК (data/tasks.json) и подтягивается через API/WS.
- */
 export default function TasksScreen() {
   const [tasks, setTasks] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = async () => {
-    // 1) По HTTP API (если доступен), 2) локальная история из AsyncStorage
     let list = [];
     try {
       list = await connection.getTasks(100);
@@ -24,7 +21,9 @@ export default function TasksScreen() {
       } catch (e) { list = []; }
     }
     setTasks(list || []);
-    try { await AsyncStorage.setItem('tasks_history', JSON.stringify((list || []).slice(0, 200))); } catch (e) {}
+    try {
+      await AsyncStorage.setItem('tasks_history', JSON.stringify((list || []).slice(0, 200)));
+    } catch (e) { /* ignore */ }
   };
 
   useEffect(() => {
@@ -38,21 +37,23 @@ export default function TasksScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    if (connection.isConnected()) {
-      connection.send({ type: 'get_tasks', limit: 100 });
-    }
+    if (connection.isConnected()) connection.send({ type: 'get_tasks', limit: 100 });
     await load();
-    setRefreshing(false);
+    setTimeout(() => setRefreshing(false), 600);
   };
 
   const renderItem = ({ item }) => {
-    const status = item.status || 'pending';
-    const color = status === 'ok' ? '#00ff7f' : status === 'error' ? '#ff4444' : '#ffaa00';
-    const icon = status === 'ok' ? '✓' : status === 'error' ? '✗' : '…';
+    const st = item.status || 'pending';
+    const meta = {
+      ok: { color: colors.success, bg: colors.successSoft, label: 'Выполнено', icon: '✓' },
+      error: { color: colors.danger, bg: colors.dangerSoft, label: 'Ошибка', icon: '✗' },
+    }[st] || { color: colors.warning, bg: colors.warningSoft, label: 'В работе', icon: '…' };
     return (
       <View style={styles.item}>
-        <View style={styles.header}>
-          <Text style={[styles.status, { color }]}>{icon} {status}</Text>
+        <View style={styles.itemHead}>
+          <View style={[styles.badge, { backgroundColor: meta.bg }]}>
+            <Text style={[styles.badgeText, { color: meta.color }]}>{meta.icon} {meta.label}</Text>
+          </View>
           <Text style={styles.time}>{(item.created_at || '').slice(0, 16).replace('T', ' ')}</Text>
         </View>
         <Text style={styles.request}>{item.request || item.command || ''}</Text>
@@ -62,32 +63,75 @@ export default function TasksScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.topRow}>
-        <Text style={styles.title}>🗂 Запросы и задачи</Text>
-        <TouchableOpacity onPress={onRefresh}><Text style={styles.refresh}>⟳</Text></TouchableOpacity>
+    <SafeAreaView style={common.screen} edges={['top']}>
+      <View style={styles.topBar}>
+        <View>
+          <Text style={common.title}>Задачи</Text>
+          <Text style={common.subtitle}>История запросов к J.A.R.V.I.S.</Text>
+        </View>
+        <TouchableOpacity style={styles.refreshBtn} onPress={onRefresh}>
+          <Text style={styles.refreshIcon}>⟳</Text>
+        </TouchableOpacity>
       </View>
       <FlatList
         data={tasks}
         keyExtractor={(item, idx) => item.id || String(idx)}
         renderItem={renderItem}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        ListEmptyComponent={<Text style={styles.empty}>Пока пусто, Сэр. Скажите: «Джарвис, запусти браузер».</Text>}
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.xxl * 2 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.accent}
+            colors={[colors.accent]}
+            progressBackgroundColor={colors.card}
+          />
+        }
+        ListEmptyComponent={
+          <Text style={common.empty}>Пока пусто, Сэр.{'\n'}Скажите: «Джарвис, запусти браузер».</Text>
+        }
       />
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0f0f1e', padding: 16 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  title: { color: '#00d4ff', fontSize: 18, fontWeight: 'bold' },
-  refresh: { color: '#00d4ff', fontSize: 22 },
-  item: { backgroundColor: '#1a1a2e', borderRadius: 10, padding: 12, marginBottom: 10, borderLeftWidth: 3, borderLeftColor: '#00d4ff' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  status: { fontSize: 12, fontWeight: 'bold' },
-  time: { color: '#888', fontSize: 12 },
-  request: { color: '#fff', fontSize: 15, marginBottom: 4 },
-  message: { color: '#aaa', fontSize: 13 },
-  empty: { color: '#666', textAlign: 'center', marginTop: 60, fontSize: 15 },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  refreshBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  refreshIcon: { color: colors.accent, fontSize: 20, fontWeight: '700' },
+  item: {
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.borderSoft,
+    padding: spacing.lg,
+    marginBottom: spacing.md,
+  },
+  itemHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+  },
+  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill },
+  badgeText: { fontSize: 11, fontWeight: '700' },
+  time: { color: colors.textDim, fontSize: 11 },
+  request: { color: colors.text, fontSize: 15, fontWeight: '600', marginBottom: 4 },
+  message: { color: colors.textMuted, fontSize: 13, lineHeight: 18 },
 });

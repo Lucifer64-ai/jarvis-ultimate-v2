@@ -1,7 +1,7 @@
 {
   "name": "jarvis-mobile",
   "version": "1.0.0",
-  "description": "JARVIS Ultimate Mobile App - \u0443\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u0438\u0435 AI-\u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043d\u0442\u043e\u043c \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430",
+  "description": "JARVIS Ultimate Mobile App - управление AI-ассистентом с телефона",
   "main": "index.js",
   "scripts": {
     "start": "react-native start",
@@ -19,7 +19,8 @@
     "react-native-gesture-handler": "~2.14.0",
     "@react-native-voice/voice": "^3.2.4",
     "react-native-vector-icons": "^10.0.3",
-    "@react-native-async-storage/async-storage": "^1.21.0"
+    "@react-native-async-storage/async-storage": "^1.21.0",
+    "@react-navigation/bottom-tabs": "^6.5.11"
   },
   "devDependencies": {
     "@babel/core": "^7.23.7",
