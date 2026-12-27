@@ -90,6 +90,11 @@ Source: "package\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion 
 
 ; ===== Папки приложения (создаются пустыми) =====
 
+[InstallDelete]
+; При переустановке убираем старую _internal целиком, чтобы не оставалось
+; битых/устаревших файлов. Пользовательские данные не трогаем.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Dirs]
 Name: "{app}\_internal"
 Name: "{app}\data"
