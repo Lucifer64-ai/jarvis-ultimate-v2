@@ -48,6 +48,23 @@ def _install_early_crash_handler():
     except Exception:
         pass
 
+    # След запуска в logs/startup.log (рядом с exe и в пользовательском каталоге),
+    # чтобы даже при падении на импортах было видно, что exe вообще запускался.
+    try:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        targets = [_write]  # noqa: F841
+        info = f"[{stamp}] start exe={sys.executable!r} argv={sys.argv!r} cwd={os.getcwd()!r}"
+        _write("--- startup --- " + info)
+        try:
+            exe_logs = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "logs")
+            os.makedirs(exe_logs, exist_ok=True)
+            with open(os.path.join(exe_logs, "startup.log"), "a", encoding="utf-8") as f:
+                f.write(info + "\n")
+        except Exception:
+            pass
+    except Exception:
+        pass
+
 
 _install_early_crash_handler()
 
