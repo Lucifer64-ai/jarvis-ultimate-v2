@@ -1,0 +1,338 @@
+"""
+JARVIS Auto-Update — подтягивает обновлённые файлы из GitHub-репозитория
+(Lucifer64-ai/jarvis-ultimate-v2, ветка main) без переустановки.
+
+Как это работает:
+1. Периодически (или по команде «обнови джарвис») скачивается лёгкий
+   манифест — список файлов ветки main с их SHA (GitHub API trees).
+2. Сравнивается с локальным манифестом в <home>/updates/manifest.json.
+3. Изменённые/новые текстовые файлы кода (.py) и конфиги загружаются
+   поштучно в <home>/updates/overlay/ (через raw.githubusercontent.com),
+   большие бинарники (модели, .dll) НЕ качаются.
+4. При следующем запуске main.py ставит overlay в начало sys.path —
+   Python берёт обновлённые модули оттуда, а встроенные остаются как есть.
+   Если overlay повреждён или устарел — его можно сбросить из настройки
+   (JARVIS_AUTO_UPDATE=0 или удалить папку updates).
+
+Только stdlib. Работает офлайн: при ошибке сети просто пропускает проверку.
+"""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import sys
+import tarfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+from typing import Optional, Dict, List, Tuple
+
+REPO = "Lucifer64-ai/jarvis-ultimate-v2"
+BRANCH = "main"
+API_BASE = "https://api.github.com"
+RAW_BASE = "https://raw.githubusercontent.com/{repo}/{branch}/"
+# Расширения, которые имеет смысл обновлять "горячо" (текст/код, не бинарники)
+UPDATE_EXTS = {
+    ".py", ".pyw", ".json", ".txt", ".md", ".js", ".css", ".html", ".qml",
+    ".xml", ".yml", ".yaml", ".ini", ".cfg", ".toml", ".svg", ".ico",
+}
+# Каталоги, которые не нужно тянуть (тесты/сборка/модели)
+SKIP_PREFIXES = (
+    "models/", "dist/", "build/", "installer/", "tests/", ".github/",
+    ".git/", "mobile-app/node_modules/", "mobile-app/android/",
+)
+MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 МБ — защита от гигантских файлов
+
+
+def _home() -> Path:
+    try:
+        from core.paths import app_home
+        return app_home()
+    except Exception:
+        env = os.environ.get("JARVIS_HOME")
+        if env:
+            return Path(env).expanduser()
+        return Path.home() / ".local" / "share" / "jarvis-ultimate"
+
+
+def updates_dir() -> Path:
+    return _home() / "updates"
+
+
+def overlay_dir() -> Path:
+    return updates_dir() / "overlay"
+
+
+def manifest_path() -> Path:
+    return updates_dir() / "manifest.json"
+
+
+def _enabled() -> bool:
+    if os.environ.get("JARVIS_AUTO_UPDATE", "1").lower() in ("0", "false", "no", "off"):
+        return False
+    return True
+
+
+def _fetch_json(url: str, timeout: int = 20) -> Optional[dict]:
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "JARVIS-Ultimate-Updater", "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def _fetch_bytes(url: str, timeout: int = 20) -> Optional[bytes]:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "JARVIS-Ultimate-Updater"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception:
+        return None
+
+
+def _remote_tree() -> Optional[Dict[str, str]]:
+    """Вернуть {path: blob_sha} для ветки main (или None при ошибке сети)."""
+    # 1) ветка -> commit sha
+    ref = _fetch_json(f"{API_BASE}/repos/{REPO}/git/ref/heads/{BRANCH}")
+    commit_sha = None
+    if ref and isinstance(ref.get("object"), dict):
+        commit_sha = ref["object"].get("sha")
+    if not commit_sha:
+        info = _fetch_json(f"{API_BASE}/repos/{REPO}/branches/{BRANCH}")
+        if info and isinstance(info.get("commit"), dict):
+            commit_sha = info["commit"].get("sha")
+    if not commit_sha:
+        # fallback: тарболл
+        return None
+    commit = _fetch_json(f"{API_BASE}/repos/{REPO}/git/commits/{commit_sha}")
+    tree_sha = (commit or {}).get("tree", {}).get("sha")
+    if not tree_sha:
+        return None
+    tree = _fetch_json(f"{API_BASE}/repos/{REPO}/git/trees/{tree_sha}?recursive=1")
+    if not tree:
+        return None
+    files: Dict[str, str] = {}
+    for item in tree.get("tree", []):
+        if item.get("type") != "blob":
+            continue
+        path = item.get("path", "")
+        files[path] = item.get("sha", "")
+    return {"commit": commit_sha, "files": files}
+
+
+def _wanted(path: str) -> bool:
+    low = path.replace("\\", "/")
+    if any(low.startswith(p) for p in SKIP_PREFIXES):
+        return False
+    ext = os.path.splitext(low)[1].lower()
+    return ext in UPDATE_EXTS
+
+
+def _local_manifest() -> dict:
+    try:
+        return json.loads(manifest_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_manifest(data: dict) -> None:
+    try:
+        manifest_path().parent.mkdir(parents=True, exist_ok=True)
+        manifest_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def check_for_updates(verbose: bool = True) -> dict:
+    """Проверить, есть ли изменения в репозитории. Возвращает сводку."""
+    out = {"status": "ok", "changed": [], "commit": None, "updated": 0, "error": None}
+    if not _enabled():
+        out["status"] = "disabled"
+        return out
+    remote = _remote_tree()
+    if remote is None:
+        out["status"] = "offline"
+        return out
+    out["commit"] = remote["commit"]
+    local = _local_manifest()
+    local_files = local.get("files", {}) if local.get("commit") else {}
+    changed = []
+    for path, sha in remote["files"].items():
+        if not _wanted(path):
+            continue
+        if local_files.get(path) != sha:
+            changed.append(path)
+    # Если локального манифеста ещё нет (первый запуск) — считаем,
+    # что сравниваем с тем, что уже встроено в сборку: ничего не качаем,
+    # сохраняем манифест, чтобы следующие изменения ловились.
+    if not local.get("commit"):
+        from core import __version__ as _ver
+        _save_manifest({"commit": remote["commit"], "app_version": _ver, "files": {
+            p: s for p, s in remote["files"].items() if _wanted(p)
+        }})
+        out["status"] = "initialized"
+        if verbose:
+            print("🔄 Автообновление: базовый манифест сохранён")
+        return out
+    # Если манифест от другой сборки (после переустановки exe) — пересинхронизируем
+    # базовую линию без скачивания, чтобы не тянуть всё заново.
+    try:
+        from core import __version__ as _cur_ver
+    except Exception:
+        _cur_ver = ""
+    if local.get("app_version") and _cur_ver and local.get("app_version") != _cur_ver:
+        _save_manifest({"commit": remote["commit"], "app_version": _cur_ver,
+                        "files": {p: s for p, s in remote["files"].items() if _wanted(p)}})
+        out["status"] = "resynced"
+        if verbose:
+            print("🔄 Автообновление: сборка обновилась, манифест пересинхронизирован")
+        return out
+    if not changed:
+        from core import __version__ as _ver
+        _save_manifest({"commit": remote["commit"], "app_version": _ver, "files": {
+            p: s for p, s in remote["files"].items() if _wanted(p)
+        }})
+        out["status"] = "up-to-date"
+        if verbose:
+            print("🔄 Автообновление: обновлений нет")
+        return out
+    out["changed"] = changed
+    out["status"] = "available"
+    if verbose:
+        print(f"🔄 Доступно обновление: {len(changed)} файл(ов)")
+    return out
+
+
+def apply_update(verbose: bool = True, max_files: int = 200) -> dict:
+    """Скачать изменённые файлы в overlay и сохранить манифест."""
+    info = check_for_updates(verbose=verbose)
+    result = {"status": info["status"], "downloaded": [], "failed": []}
+    if info["status"] != "available":
+        return result
+    ov = overlay_dir()
+    ov.mkdir(parents=True, exist_ok=True)
+    local = _local_manifest()
+    files: Dict[str, str] = dict(local.get("files", {}))
+    downloaded = []
+    failed = []
+    for path in info["changed"][:max_files]:
+        url = RAW_BASE.format(repo=REPO, branch=BRANCH) + path
+        data = _fetch_bytes(url)
+        if data is None:
+            failed.append(path)
+            continue
+        if len(data) > MAX_FILE_SIZE:
+            failed.append(path)
+            continue
+        target = ov / path
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+            downloaded.append(path)
+        except Exception:
+            failed.append(path)
+        # обновляем sha в локальном манифесте, даже если не скачали (не блокируем повторы)
+        remote_sha = info.get("changed") and None  # noqa
+    # Перечитаем дерево, чтобы получить sha новых файлов
+    remote = _remote_tree()
+    if remote is not None:
+        from core import __version__ as _ver
+        files = {p: s for p, s in remote["files"].items() if _wanted(p)}
+        _save_manifest({"commit": remote["commit"], "app_version": _ver, "files": files})
+    result["downloaded"] = downloaded
+    result["failed"] = failed
+    result["status"] = "updated" if downloaded else ("failed" if failed else info["status"])
+    if verbose:
+        print(f"🔄 Автообновление: загружено {len(downloaded)} файл(ов), ошибок {len(failed)}")
+    return result
+
+
+def install_overlay_path() -> Optional[Path]:
+    """Добавить overlay в начало sys.path, чтобы обновлённые модули подхватились.
+
+    Вызывать как можно раньше (в начале main.py до импортов core.*).
+    Возвращает путь к overlay или None.
+    """
+    ov = overlay_dir()
+    try:
+        if ov.is_dir() and any(ov.iterdir()):
+            ov_str = str(ov)
+            if ov_str not in sys.path:
+                sys.path.insert(0, ov_str)
+            # Если overlay содержит пакет без __init__.py (например, сняли только
+            # один изменённый модуль), Python выберет regular-пакет из сборки
+            # и не увидит overlay. Поэтому для каждой папки overlay-пакета,
+            # которой нет __init__.py, создаём пустой, чтобы пакет был найден.
+            for pkg_dir in ov.iterdir():
+                if pkg_dir.is_dir():
+                    init = pkg_dir / "__init__.py"
+                    if not init.exists():
+                        # уберём из sys.modules пакет, чтобы при импорте взялся overlay
+                        mod_name = pkg_dir.name
+                        if mod_name in sys.modules:
+                            del sys.modules[mod_name]
+                        try:
+                            init.write_text("", encoding="utf-8")
+                        except Exception:
+                            pass
+            # сбросить кеши импорта, чтобы новые файлы были видны
+            try:
+                import importlib
+                importlib.invalidate_caches()
+            except Exception:
+                pass
+            return ov
+    except Exception:
+        pass
+    return None
+
+
+def reset_overlay() -> bool:
+    """Удалить overlay и манифест (откат к встроенным файлам)."""
+    try:
+        if updates_dir().exists():
+            shutil.rmtree(updates_dir(), ignore_errors=True)
+        return True
+    except Exception:
+        return False
+
+
+def start_background_check(interval_sec: int = 6 * 3600) -> Optional[threading.Thread]:
+    """Запустить фоновую проверку/применение обновлений (один раз при старте + таймер)."""
+    if not _enabled():
+        return None
+
+    def _loop():
+        # первая проверка через небольшую задержку, чтобы не тормозить старт
+        time.sleep(15)
+        while True:
+            try:
+                apply_update(verbose=False)
+            except Exception:
+                pass
+            time.sleep(interval_sec)
+
+    try:
+        t = threading.Thread(target=_loop, name="jarvis-updater", daemon=True)
+        t.start()
+        return t
+    except Exception:
+        return None
+
+
+def update_summary() -> dict:
+    local = _local_manifest()
+    return {
+        "commit": local.get("commit"),
+        "overlay_dir": str(overlay_dir()),
+        "files": len(local.get("files", {})),
+    }

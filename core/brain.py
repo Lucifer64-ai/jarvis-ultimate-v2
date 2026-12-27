@@ -886,6 +886,28 @@ class JarvisBrain:
             if result.get("status") != "unknown":
                 return result
 
+        # === Автообновление из репозитория ===
+        if any(w in text_lower for w in [
+            "обнови джарвис", "обнови себя", "проверь обновления", "обновление jarvis",
+            "обновить джарвис", "автообновление", "update jarvis", "проверить обновления",
+        ]):
+            try:
+                from core import updater as _upd
+                res = _upd.apply_update(verbose=True)
+                if res.get("status") == "updated":
+                    return {"status": "ok",
+                            "message": f"Обновление скачано ({len(res.get('downloaded', []))} файлов). "
+                                       "Перезапустите JARVIS, чтобы применить."}
+                if res.get("status") == "up-to-date":
+                    return {"status": "ok", "message": "Обновлений нет — у вас последняя версия."}
+                if res.get("status") == "offline":
+                    return {"status": "error", "message": "Нет связи с GitHub для проверки обновлений."}
+                if res.get("status") == "disabled":
+                    return {"status": "ok", "message": "Автообновление отключено (JARVIS_AUTO_UPDATE=0)."}
+                return {"status": "ok", "message": f"Статус обновления: {res.get('status')}"}
+            except Exception as e:
+                return {"status": "error", "message": f"Ошибка обновления: {e}"}
+
         # История запросов/задач (TaskStore)
         if any(p in text_lower for p in ["мои задачи", "список задач", "последние запросы",
                                           "что я просил", "история запросов", "журнал задач"]):

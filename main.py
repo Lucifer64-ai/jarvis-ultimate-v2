@@ -68,6 +68,14 @@ def _install_early_crash_handler():
 
 _install_early_crash_handler()
 
+# Автообновление: если есть скачанный overlay из GitHub — ставим его
+# в начало sys.path до импортов core.*, чтобы подхватились обновлённые модули.
+try:
+    from core.updater import install_overlay_path, start_background_check
+    install_overlay_path()
+except Exception:
+    start_background_check = None  # type: ignore
+
 # Настройка пути для импорта модулей PyInstaller
 try:
     from dotenv import load_dotenv
@@ -193,6 +201,13 @@ def main():
         except Exception:
             pass
         sys.exit(1)
+
+    # Автообновление из GitHub (фоновая проверка)
+    try:
+        if start_background_check:
+            start_background_check()
+    except Exception:
+        pass
 
     try:
 
