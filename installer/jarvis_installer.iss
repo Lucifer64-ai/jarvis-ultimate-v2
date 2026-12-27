@@ -58,6 +58,15 @@ DisableFinishedPage=yes
 ; Allow changes to install directory
 AllowNoIcons=yes
 
+; Установка/переустановка поверх: не удалять пользовательские данные и не
+; откатывать всё при единичной ошибке — приложение и модель остаются на диске
+; (кроме случая, когда пользователь сам нажал Cancel).
+CloseApplications=force
+RestartApplications=no
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+DisableDirPage=auto
+
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -101,10 +110,11 @@ Filename: "{app}\{#MyAppExeName}.exe"; Description: "Запустить JARVIS U
 Filename: "{app}\README.md"; Description: "Прочитать документацию JARVIS Ultimate"; WorkingDir: "{app}"; Flags: shellexec skipifsilent
 
 [UninstallRun]
-; Очистка данных при деинсталляции
-Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\data"""; Flags: runhidden
-Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\logs"""; Flags: runhidden
-Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\_internal"""; Flags: runhidden
+; Очистка данных только при штатной деинсталляции (после подтверждения).
+; При переустановке/обновлении этот блок не выполняется.
+Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\data"""; Flags: runhidden; RunOnceId: "DelData"
+Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\logs"""; Flags: runhidden; RunOnceId: "DelLogs"
+Filename: "{cmd}"; Parameters: "/c rmdir /s /q ""{app}\_internal"""; Flags: runhidden; RunOnceId: "DelInternal"
 
 [Registry]
 ; Auto-start registry entry
@@ -123,10 +133,19 @@ Root: HKCU; Subkey: "Software\Classes\JARVIS.File\shell\open\command"; ValueType
 Root: HKCU; Subkey: "Software\Classes\.jarvis"; ValueType: string; ValueName: ""; ValueData: "JARVIS.File"; Flags: uninsdeletekey; Tasks: associatefiles
 
 [Code]
+function InitializeSetup(): Boolean;
+begin
+  // Повторная установка разрешена всегда: Inno обновит файлы поверх существующих,
+  // пользовательские данные в %LOCALAPPDATA%\JARVIS Ultimate не затрагиваются.
+  Result := True;
+end;
+
 function InitializeUninstall(): Boolean;
 begin
-  Result := MsgBox('Вы уверены, что хотите удалить JARVIS Ultimate?' + #13#10 + #13#10 +
-                   'Все пользовательские данные в папках data/, logs/ и _internal/ будут удалены.',
+  Result := MsgBox('Удалить JARVIS Ultimate?' + #13#10 + #13#10 +
+                   'Пользовательские данные (%LOCALAPPDATA%\JARVIS Ultimate) сохранятся —' + #13#10 +
+                   'после переустановки всё останется на месте.' + #13#10 + #13#10 +
+                   'Удалить программу?',
                    mbConfirmation, MB_YESNO) = IDYES;
 end;
 
