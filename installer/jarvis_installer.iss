@@ -116,11 +116,11 @@ Root: HKCU; Subkey: "Software\{#MyAppName}\Settings"; ValueType: string; ValueNa
 Root: HKCU; Subkey: "Software\{#MyAppName}\Settings"; ValueType: string; ValueName: "Version"; ValueData: "{#MyAppVersion}"
 Root: HKCU; Subkey: "Software\{#MyAppName}\Settings"; ValueType: dword; ValueName: "CleanMode"; ValueData: "1"; Tasks: cleanmode
 
-; File association for .jarvis files
-Root: HKCR; Subkey: "JARVIS.File"; ValueType: string; ValueName: ""; ValueData: "JARVIS Ultimate Project File"; Tasks: associatefiles
-Root: HKCR; Subkey: "JARVIS.File\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}.exe,0"; Tasks: associatefiles
-Root: HKCR; Subkey: "JARVIS.File\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}.exe"" ""%1"""; Tasks: associatefiles
-Root: HKCR; Subkey: ".jarvis"; ValueType: string; ValueName: ""; ValueData: "JARVIS.File"; Tasks: associatefiles
+; File association for .jarvis files — per-user (HKCU\Software\Classes), без прав администратора
+Root: HKCU; Subkey: "Software\Classes\JARVIS.File"; ValueType: string; ValueName: ""; ValueData: "JARVIS Ultimate Project File"; Flags: uninsdeletekey; Tasks: associatefiles
+Root: HKCU; Subkey: "Software\Classes\JARVIS.File\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}.exe,0"; Tasks: associatefiles
+Root: HKCU; Subkey: "Software\Classes\JARVIS.File\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}.exe"" ""%1"""; Tasks: associatefiles
+Root: HKCU; Subkey: "Software\Classes\.jarvis"; ValueType: string; ValueName: ""; ValueData: "JARVIS.File"; Flags: uninsdeletekey; Tasks: associatefiles
 
 [Code]
 function InitializeUninstall(): Boolean;
@@ -135,9 +135,9 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'JARVIS Ultimate');
-    RegDeleteKeyIncludingSubkeys(HKCR, 'JARVIS.File');
-    RegDeleteValue(HKCR, '.jarvis', '');
-    RegDeleteKeyIfEmpty(HKCR, '.jarvis');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\JARVIS.File');
+    RegDeleteValue(HKCU, 'Software\Classes\.jarvis', '');
+    RegDeleteKeyIfEmpty(HKCU, 'Software\Classes\.jarvis');
   end;
 end;
 
