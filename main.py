@@ -8,10 +8,73 @@ import threading
 import asyncio
 import os
 
-# Настройка пути для импорта модулей PyInstaller
-from dotenv import load_dotenv
 
-from core.brain import JarvisBrain
+def _install_early_crash_handler():
+    """Ранний обработчик ошибок: пишет traceback в logs/crash.log до любых импортов.
+
+    В оконной сборке (console=False) stderr некуда выводить, поэтому любые
+    исключения на старте (в т.ч. при импортах) должны попадать в файл.
+    """
+    def _write(text: str) -> None:
+        try:
+            base = os.environ.get("JARVIS_HOME")
+            if not base:
+                if os.name == "nt":
+                    base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "JARVIS Ultimate")
+                else:
+                    base = os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis-ultimate")
+            logs = os.path.join(base, "logs")
+            os.makedirs(logs, exist_ok=True)
+            with open(os.path.join(logs, "crash.log"), "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except Exception:
+            pass
+
+    def _hook(exc_type, exc_value, exc_tb):
+        import traceback
+        tb = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        _write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Необработанная ошибка:\n{tb}")
+        try:
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+        except Exception:
+            pass
+
+    sys.excepthook = _hook
+
+    # Дополнительно: аварийные падения на уровне Python (PyInstaller windowed)
+    try:
+        import faulthandler
+        faulthandler.enable()
+    except Exception:
+        pass
+
+
+_install_early_crash_handler()
+
+# Настройка пути для импорта модулей PyInstaller
+try:
+    from dotenv import load_dotenv
+except Exception:  # pragma: no cover
+    def load_dotenv(*args, **kwargs):
+        return False
+
+try:
+    from core.brain import JarvisBrain
+except Exception:
+    import traceback
+    _tb = traceback.format_exc()
+    try:
+        _base = os.environ.get("JARVIS_HOME") or (
+            os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "JARVIS Ultimate")
+            if os.name == "nt" else os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis-ultimate")
+        )
+        _logs = os.path.join(_base, "logs")
+        os.makedirs(_logs, exist_ok=True)
+        with open(os.path.join(_logs, "crash.log"), "a", encoding="utf-8") as _f:
+            _f.write("[import core.brain]\n" + _tb + "\n")
+    except Exception:
+        pass
+    raise
 
 try:
     from core.websocket_server import create_websocket_server

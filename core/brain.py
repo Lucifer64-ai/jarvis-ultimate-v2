@@ -89,11 +89,33 @@ class JarvisBrain:
     def _setup_logging(self):
         logger = logging.getLogger("JARVIS")
         logger.setLevel(logging.INFO)
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter(
+        fmt = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-        ))
-        logger.addHandler(handler)
+        )
+        if not logger.handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(fmt)
+            logger.addHandler(handler)
+        # В оконной сборке stderr не виден — дублируем лог в logs/jarvis.log
+        try:
+            import os
+            from pathlib import Path as _Path
+            base = os.environ.get("JARVIS_HOME")
+            if not base:
+                base = (
+                    str(_Path(os.environ.get("LOCALAPPDATA") or _Path.home()) / "JARVIS Ultimate")
+                    if os.name == "nt"
+                    else str(_Path.home() / ".local" / "share" / "jarvis-ultimate")
+                )
+            logs_dir = _Path(base) / "logs"
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            log_file = str(logs_dir / "jarvis.log")
+            if not any(getattr(h, "baseFilename", None) == log_file for h in logger.handlers):
+                fh = logging.FileHandler(log_file, encoding="utf-8")
+                fh.setFormatter(fmt)
+                logger.addHandler(fh)
+        except Exception:
+            pass
         return logger
 
     def _write_audit_log(self, action: str, command: str, result: Dict) -> None:
