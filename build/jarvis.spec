@@ -302,10 +302,11 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 # utils/win32/versioninfo.py: StringFileInfo.__repr__ использует '%'-форматирование
 # с кортежем kids, что вызывает TypeError при >1 StringTable (EN + RU).
 # Версию можно добавить постфактум через rcedit или патч versioninfo.py.
+# ВАЖНО: в PyInstaller 6 PYZ и списки scripts/binaries передаются в EXE()
+# ТОЛЬКО позиционными аргументами. Раньше здесь были kwargs pyz=/scripts=/binaries=,
+# которые PyInstaller молча игнорировал: в PKG не попадали ни PYZ, ни main.py,
+# exe получался пустой оболочкой 0.3 МБ и запускался без какого-либо кода.
 exe_kwargs = dict(
-    pyz=pyz,
-    scripts=a.scripts,
-    binaries=[],
     exclude_binaries=True,
     name='JARVIS',
     debug=False,
@@ -324,7 +325,7 @@ exe_kwargs = dict(
 if icon_path:
     exe_kwargs['icon'] = icon_path
 
-exe = EXE(**exe_kwargs)
+exe = EXE(pyz, a.scripts, [], **exe_kwargs)
 
 coll = COLLECT(
     exe,
