@@ -195,7 +195,7 @@ class PiperTTS:
             if is_ru:
                 import re
                 # J.A.R.V.I.S. / JARVIS / Jarvis -> «Джарвис» (иначе espeak тянет гласные: «джеааарвис»)
-                t = re.sub(r"\bJ\.?\s*A\.?\s*R\.?\s*V\.?\s*I\.?\s*S\.?\b", "Джарвис", t, flags=re.IGNORECASE)
+                t = re.sub(r"\bJ\.?\s*A\.?\s*R\.?\s*V\.?\s*I\.?\s*S\.?(?!\w)", "Джарвис", t, flags=re.IGNORECASE)
                 t = re.sub(r"\bJARVIS\b", "Джарвис", t, flags=re.IGNORECASE)
         except Exception:
             pass
