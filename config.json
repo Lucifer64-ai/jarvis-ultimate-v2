@@ -58,6 +58,7 @@
     "enabled": true,
     "engine": "vosk",
     "language": "ru-RU",
+    "wake_word": "джарвис",
     "rate": 175,
     "vosk": {
       "model_path": "models/vosk/vosk-model-small-ru-0.22",

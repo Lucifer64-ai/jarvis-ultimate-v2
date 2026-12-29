@@ -131,6 +131,8 @@ class VoiceSpeaker:
             finally:
                 self._busy = False
                 try:
+                    if hasattr(self.brain, "_mark_spoken_finished"):
+                        self.brain._mark_spoken_finished(text)
                     # Небольшая пауза после речи, чтобы микрофон не ловил хвост эха
                     self.brain._speaking_until = max(
                         getattr(self.brain, "_speaking_until", 0.0), _time.time() + 1.2

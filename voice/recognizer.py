@@ -233,7 +233,11 @@ class VoiceRecognizer:
             wake_cfg = self.config.get("voice.wake_word", "джарвис") or "джарвис"
         except Exception:
             pass
-        variants = {str(wake_cfg).strip().lower(), "джарвис", "жарвис", "джарвиз", "jarvis"}
+        variants = {
+            str(wake_cfg).strip().lower(),
+            "джарвис", "жарвис", "джарвиз", "джервис", "дарвис",
+            "jarvis", "jervis",
+        }
         low = text.strip().lower()
         for w in sorted((x for x in variants if x), key=len, reverse=True):
             m = re.search(rf"(?:^|[,\s]){re.escape(w)}(?=$|[,\s!?.:;])", low)

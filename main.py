@@ -181,8 +181,12 @@ def _acquire_single_instance() -> bool:
         return True
     try:
         import ctypes
+        from ctypes import wintypes
         kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
         handle = kernel32.CreateMutexW(None, False, "Local\\JARVIS_Ultimate_SingleInstance")
         if not handle:
             return True
@@ -238,7 +242,11 @@ def main():
         _log_stage("second instance detected — exiting")
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(
+            from ctypes import wintypes as _wt
+            user32 = ctypes.windll.user32
+            user32.MessageBoxW.argtypes = [_wt.HWND, _wt.LPCWSTR, _wt.LPCWSTR, _wt.UINT]
+            user32.MessageBoxW.restype = ctypes.c_int
+            user32.MessageBoxW(
                 0,
                 "JARVIS уже запущен.\nИконка J.A.R.V.I.S. находится в системном трее (справа внизу).",
                 "JARVIS Ultimate",

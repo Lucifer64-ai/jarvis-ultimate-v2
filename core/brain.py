@@ -491,9 +491,6 @@ class JarvisBrain:
 
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
-        if self.is_tts_echo(text):
-            self.logger.info(f"Игнорирую эхо собственной озвучки: {text}")
-            return
         self.logger.info(f"Команда распознана: {text} -> {result}")
         message = result.get("message") if isinstance(result, dict) else ""
         if message:
@@ -518,26 +515,47 @@ class JarvisBrain:
         if not norm:
             return
         now = time.time()
-        recent = [x for x in (getattr(self, "_recent_spoken", []) or []) if now - x[0] < 30.0]
+        recent = [x for x in (getattr(self, "_recent_spoken", []) or []) if now - x[0] < 15.0]
         recent.append((now, norm))
-        self._recent_spoken = recent[-20:]
+        self._recent_spoken = recent[-10:]
         self._speaking_until = max(getattr(self, "_speaking_until", 0.0), now + max(2.0, len(norm) / 10.0))
 
+    def _mark_spoken_finished(self, text: str) -> None:
+        """Отметить фактическое окончание озвучки (эхо-окно считается от него)."""
+        norm = self._normalize_speech_text(text)
+        now = time.time()
+        try:
+            recent = list(getattr(self, "_recent_spoken", []) or [])
+            for i in range(len(recent) - 1, -1, -1):
+                if recent[i][1] == norm:
+                    recent[i] = (now, norm)
+                    self._recent_spoken = recent
+                    break
+        except Exception:
+            pass
+        self._speaking_until = max(getattr(self, "_speaking_until", 0.0), now + 1.0)
+
     def is_tts_echo(self, text: str) -> bool:
-        """Похожа ли распознанная фраза на собственную озвучку JARVIS (эхо)."""
+        """Похожа ли распознанная фраза на только что озвученную JARVIS (эхо)."""
         norm = self._normalize_speech_text(text)
         if not norm:
             return False
+        words = norm.split()
+        if len(words) < 2:
+            # Односложные ответы («подтвердить», «да») не считаем эхом —
+            # иначе JARVIS не мог бы подтвердить опасное действие голосом.
+            return False
         now = time.time()
         for ts, spoken in (getattr(self, "_recent_spoken", []) or []):
-            if now - ts > 30.0:
+            if now - ts > 3.0:
                 continue
-            if norm in spoken or spoken in norm:
+            if norm in spoken:
                 return True
-            words = set(norm.split())
-            sp_words = set(spoken.split())
-            if words and len(words & sp_words) / len(words) >= 0.8:
-                return True
+            if len(words) >= 4:
+                w = set(words)
+                sp = set(spoken.split())
+                if w and len(w & sp) / len(w) >= 0.85:
+                    return True
         return False
 
     def speak(self, text: str):
@@ -797,7 +815,9 @@ class JarvisBrain:
             if self.game_agent and self.game_agent.running:
                 return self.game_agent.stop()
 
-        if self.hud:
+        import threading as _threading
+        _hud_ok = (self.hud is not None and _threading.current_thread() is _threading.main_thread())
+        if _hud_ok:
             self.hud.set_status("PROCESSING")
             self.hud.set_voice_active(True)
 
@@ -810,7 +830,7 @@ class JarvisBrain:
             task = None
 
         result = self._process_command_inner(text, text_lower)
-        if self.hud:
+        if _hud_ok:
             self.hud.set_status("IDLE")
             self.hud.set_voice_active(False)
 
