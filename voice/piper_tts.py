@@ -34,6 +34,12 @@ class PiperTTS:
         self.noise_w = config.get("noise_w", 0.8)
         self.sentence_silence = config.get("sentence_silence", 0.0)
         self.volume = config.get("volume", 1.0)
+        try:
+            self.pitch = float(config.get("pitch", 0.86))
+        except Exception:
+            self.pitch = 0.86
+        if not (0.5 <= self.pitch <= 1.3):
+            self.pitch = 0.86
 
         self._piper_bin: Optional[str] = None
         self._voice = None          # PiperVoice (in-process API)
@@ -216,6 +222,7 @@ class PiperTTS:
                 self._synthesize_api(text, out_wav)
             else:
                 self._synthesize_cli(text, out_wav)
+            self._apply_pitch(out_wav)
             self._play_wav(out_wav)
             return {"status": "ok", "message": text, "wav_file": out_wav, "engine": "piper"}
         except subprocess.TimeoutExpired:
@@ -274,6 +281,34 @@ class PiperTTS:
             raise RuntimeError((result.stderr or result.stdout or "piper error")[:200])
 
     # ---------- воспроизведение ----------
+    def _apply_pitch(self, wav_path: str) -> None:
+        """Понизить тон голоса (и немного замедлить), меняя частоту дискретизации в WAV."""
+        try:
+            pf = float(self.pitch)
+            if abs(pf - 1.0) < 0.02:
+                return
+            import wave
+            with wave.open(wav_path, "rb") as w:
+                params = w.getparams()
+                frames = w.readframes(w.getnframes())
+            if not frames:
+                return
+            new_rate = max(4000, int(params.framerate * pf))
+            with wave.open(wav_path, "wb") as w:
+                w.setnchannels(params.nchannels)
+                w.setsampwidth(params.sampwidth)
+                w.setframerate(new_rate)
+                w.writeframes(frames)
+            self.logger.info(
+                "Piper тон понижен: %d -> %d Гц (коэффициент %.2f)",
+                params.framerate, new_rate, pf,
+            )
+        except Exception as e:
+            try:
+                self.logger.warning(f"Не удалось понизить тон: {e}")
+            except Exception:
+                pass
+
     def _play_wav(self, wav_path: str):
         try:
             if os.name == "nt":
