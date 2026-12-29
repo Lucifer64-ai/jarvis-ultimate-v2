@@ -59,7 +59,7 @@
     "language": "ru-RU",
     "rate": 175,
     "vosk": {
-      "model_path": "models/vosk/vosk-model-ru-0.42",
+      "model_path": "models/vosk/vosk-model-small-ru-0.22",
       "auto_download": false
     }
   },

@@ -398,14 +398,18 @@ def main():
                         help="Скачать только локальную LLM (для сборки/CI)")
     parser.add_argument("--tts-only", action="store_true",
                         help="Скачать только голоса Piper (для сборки/CI)")
+    parser.add_argument("--vosk-only", action="store_true",
+                        help="Скачать только модель Vosk (для сборки/CI)")
     args = parser.parse_args()
 
-    if args.llm_only or args.tts_only:
+    if args.llm_only or args.tts_only or args.vosk_only:
         ok = True
         if args.llm_only:
             ok = setup_llm(args.llm) and ok
         if args.tts_only:
             ok = setup_tts() and ok
+        if args.vosk_only:
+            ok = setup_vosk() and ok
         return ok
 
     print("\n" + "=" * 60)

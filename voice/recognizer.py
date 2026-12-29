@@ -83,17 +83,54 @@ class VoiceRecognizer:
         except Exception as e:
             self.logger.error(f"Ошибка загрузки Whisper: {e}")
 
+    def _resolve_vosk_model_dir(self):
+        """Найти папку модели Vosk: cwd, рядом с exe и в _MEIPASS (frozen)."""
+        import sys
+        candidates = []
+        p = Path(self.vosk_model_path)
+        roots = [Path.cwd()]
+        if getattr(sys, "frozen", False):
+            try:
+                roots.append(Path(sys.executable).resolve().parent)
+            except Exception:
+                pass
+            try:
+                if getattr(sys, "_MEIPASS", None):
+                    roots.append(Path(sys._MEIPASS))
+            except Exception:
+                pass
+        if p.is_absolute():
+            candidates.append(p)
+        else:
+            candidates.extend(r / p for r in roots)
+        for c in candidates:
+            try:
+                if (c / "am" / "final.mdl").exists() or (c / "conf").is_dir():
+                    return c
+            except Exception:
+                pass
+        # fallback: любая модель в models/vosk
+        for r in roots:
+            base = r / "models" / "vosk"
+            try:
+                for d in sorted(base.iterdir()):
+                    if d.is_dir() and ((d / "am" / "final.mdl").exists() or (d / "conf").is_dir()):
+                        return d
+            except Exception:
+                continue
+        return None
+
     def _init_vosk(self):
         """Инициализация Vosk (offline)."""
         try:
             from vosk import Model
-            model_path = self.vosk_model_path
-            if Path(model_path).exists():
-                self.vosk_model = Model(model_path)
+            model_path = self._resolve_vosk_model_dir()
+            if model_path is not None:
+                self.vosk_model = Model(str(model_path))
                 self.logger.info(f"Vosk модель загружена из {model_path}")
             else:
                 self.logger.warning(
-                    "Vosk модель не найдена: " + model_path +
+                    "Vosk модель не найдена: " + self.vosk_model_path +
                     ". Скачайте с https://alphacephei.com/vosk/models"
                 )
                 self._init_speechrecognition()

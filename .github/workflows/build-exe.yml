@@ -56,6 +56,11 @@ jobs:
           python -m piper.download_voices ru_RU-dmitri-medium --download-dir models/tts
         shell: pwsh
 
+      - name: Download Vosk voice model
+        run: |
+          python scripts/setup_models.py --vosk-only
+        shell: pwsh
+
       - name: Download local LLM (GGUF)
         shell: pwsh
         env:
@@ -144,6 +149,12 @@ jobs:
             } else {
               Write-Host "--- (нет каталога логов: $dir) ---"
             }
+          }
+          $badPattern = 'llama\.cpp недоступен|scipy.*broken|Vosk не установлен|Vosk модель не найдена|Could not find PyAudio'
+          $jarvisLogPath = Join-Path $exeLogs "jarvis.log"
+          if ((Test-Path $jarvisLogPath) -and (Select-String -Path $jarvisLogPath -Pattern $badPattern -Quiet)) {
+            Write-Host "❌ Smoke: критичные ошибки в jarvis.log (LLM/scipy/голос)"
+            $reached = $false
           }
           Get-Process JARVIS -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $reached) { exit 1 }

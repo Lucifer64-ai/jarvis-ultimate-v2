@@ -11,6 +11,29 @@ assets_dir = os.path.join(ROOT_DIR, 'assets')
 
 # Все data-файлы для включения в сборку
 datas = []
+binaries = []
+
+# Нативные DLL пакетов, которые PyInstaller не собирает автоматически:
+# - llama_cpp/lib/*.dll (иначе frozen-приложение падает с WinError 3 на add_dll_directory)
+# - vosk/*.dll (libvosk.dll и зависимости лежат прямо в пакете)
+def _add_pkg_binaries(pkg_name, rel_subdir=''):
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.find_spec(pkg_name)
+        if not _spec or not _spec.origin:
+            return
+        _base = os.path.dirname(os.path.abspath(_spec.origin))
+        src_dir = os.path.join(_base, rel_subdir) if rel_subdir else _base
+        dest_dir = f"{pkg_name}/{rel_subdir}".replace("\\", "/").strip("/") if rel_subdir else pkg_name
+        if os.path.isdir(src_dir):
+            for _name in os.listdir(src_dir):
+                if _name.lower().endswith((".dll", ".pyd", ".so", ".dylib")):
+                    binaries.append((os.path.join(src_dir, _name), dest_dir))
+    except Exception:
+        pass
+
+_add_pkg_binaries('llama_cpp', 'lib')
+_add_pkg_binaries('vosk', '')
 
 def _add_data(src, dst):
     """Добавить data-файл/папку только если он существует."""
@@ -71,7 +94,7 @@ if not os.path.isfile(icon_path):
 a = Analysis(
     ['../main.py'],
     pathex=[ROOT_DIR],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=[
         # Core audio / TTS
@@ -85,6 +108,8 @@ a = Analysis(
         'onnxruntime',
         'llama_cpp',
         'llama_cpp.llama_chat_format',
+        'vosk',
+        'pyaudio',
         # System monitoring
         'psutil',
         'cpuinfo',
@@ -312,7 +337,7 @@ exe_kwargs = dict(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
@@ -333,7 +358,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='JARVIS',
     distpath=os.path.join(ROOT_DIR, 'dist'),

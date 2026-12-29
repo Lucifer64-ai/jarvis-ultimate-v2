@@ -37,7 +37,8 @@ seaborn>=0.13.0,<1.0.0
 
 # ===== VOICE RECOGNITION (Optional) =====
 # whisper==1.1.10  # OpenAI Whisper (requires ffmpeg)
-# vosk==0.3.45     # Vosk offline speech recognition
+vosk>=0.3.45,<0.4.0     # Vosk offline speech recognition
+PyAudio>=0.2.14,<0.3.0; sys_platform == "win32"  # Микрофон для SpeechRecognition/Vosk
 # openwakeword==0.4.1  # Wake word detection
 
 # ===== BROWSER AUTOMATION (Optional) =====
