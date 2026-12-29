@@ -558,6 +558,28 @@ class JarvisBrain:
                     return True
         return False
 
+    def register_device_approval_handler(self, handler):
+        """Зарегистрировать UI-обработчик подтверждения нового устройства (Steam Guard-стиль)."""
+        self._device_approval_handler = handler
+
+    def request_device_approval(self, device_name: str, code: str, info: str = "") -> bool:
+        """Запросить у пользователя подтверждение подключения нового устройства."""
+        handler = getattr(self, "_device_approval_handler", None)
+        if handler is None:
+            try:
+                self.logger.warning("Запрос подтверждения устройства, но окно JARVIS не запущено")
+            except Exception:
+                pass
+            return False
+        try:
+            return bool(handler(device_name, code, info))
+        except Exception as e:
+            try:
+                self.logger.error(f"Ошибка подтверждения устройства: {e}")
+            except Exception:
+                pass
+            return False
+
     def speak(self, text: str):
         """Озвучить ответ J.A.R.V.I.S. (если голос включён в конфиге)."""
         if not text:

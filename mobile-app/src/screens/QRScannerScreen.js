@@ -49,6 +49,8 @@ export default function QRScannerScreen({ navigation }) {
         ['ws_url', wsUrl],
         ['api_url', apiUrl],
       ]);
+      let connected = false;
+      let connError = '';
       try {
         await connection.connect({
           ip: qrData.server_ip || '',
@@ -56,12 +58,17 @@ export default function QRScannerScreen({ navigation }) {
           ws_url: wsUrl,
           api_url: apiUrl,
         });
-      } catch (e) { /* подключение попробует позже */ }
+        connected = true;
+      } catch (e) {
+        connError = (e && e.message) || 'Не удалось подключиться';
+      }
       const where = hasWsUrl ? 'через интернет-туннель' : `${qrData.server_ip}:${qrData.server_port}`;
       Alert.alert(
-        'Успешно!',
-        `Подключение сохранено: ${where}`,
-        [{ text: 'OK', onPress: () => navigation.goBack() }]
+        connected ? 'Подключено!' : 'Не подключено',
+        connected
+          ? `Соединение с JARVIS установлено (${where})`
+          : `Настройки сохранены, но подключиться не удалось:\n${connError}\n\nПроверьте, что JARVIS запущен на ПК, и подтвердите подключение в окне на компьютере.`,
+        [{ text: 'OK', onPress: () => { if (connected) navigation.goBack(); } }]
       );
     } catch (error) {
       Alert.alert('Ошибка', `Не удалось сохранить подключение: ${error.message}`);

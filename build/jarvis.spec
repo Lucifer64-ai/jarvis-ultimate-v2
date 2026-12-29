@@ -279,6 +279,7 @@ a = Analysis(
         'ui.main_window',
         'ui.chat_window',
         'ui.qr_dialog',
+        'ui.devices_dialog',
         'voice.silero_tts',
         'torch.package',
         'torch.package.PackageImporter',

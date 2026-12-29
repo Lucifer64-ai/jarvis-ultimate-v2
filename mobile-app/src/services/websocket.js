@@ -2,7 +2,8 @@
  * WebSocket-клиент JARVIS с постоянным подключением:
  * - автоматическое переподключение (бесконечно, с backoff);
  * - heartbeat (ping/pong) для контроля соединения;
- * - авторизация по долгоживущему токену устройства;
+ * - авторизация по долгоживущему токену устройства или QR-токену;
+ * - Steam Guard-подтверждение нового устройства на компьютере (auth_pending -> auth_success);
  * - обработка push-уведомлений (type=notify).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -22,10 +23,27 @@ export default class WebSocketService {
     this.authToken = options.token || null;
     this._heartbeatTimer = null;
     this._reconnectTimer = null;
+    this._authTimer = null;
   }
 
   connect() {
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const settleOk = () => {
+        if (!settled) {
+          settled = true;
+          this._clearAuthTimer();
+          resolve();
+        }
+      };
+      const settleErr = (err) => {
+        if (!settled) {
+          settled = true;
+          this._clearAuthTimer();
+          reject(err instanceof Error ? err : new Error(String(err || 'Ошибка подключения')));
+        }
+      };
+
       try {
         this.shouldReconnect = true;
         this.ws = new WebSocket(this.url);
@@ -36,13 +54,21 @@ export default class WebSocketService {
           this._startHeartbeat();
           if (this.onConnect) this.onConnect();
 
-          // Авторизация: токен устройства (постоянный) или QR-токен
-          const token = this.authToken || (await AsyncStorage.getItem('device_token'))
+          const token = this.authToken
+            || (await AsyncStorage.getItem('device_token'))
             || (await AsyncStorage.getItem('auth_token'));
-          if (token) {
-            this.send({ type: 'auth', token });
+          if (!token) {
+            this.shouldReconnect = false;
+            settleErr(new Error('Нет токена устройства — отсканируйте QR-код JARVIS'));
+            try { this.ws.close(); } catch (e) { /* ignore */ }
+            return;
           }
-          resolve();
+          // Ждём ответ сервера на авторизацию (до 3 минут — пользователь подтверждает на ПК)
+          this._authTimer = setTimeout(() => {
+            settleErr(new Error('JARVIS не ответил на запрос авторизации (таймаут)'));
+            this.attemptReconnect();
+          }, 180000);
+          this.send({ type: 'auth', token });
         };
 
         this.ws.onmessage = async (event) => {
@@ -53,11 +79,28 @@ export default class WebSocketService {
             console.error('Ошибка парсинга сообщения:', e);
             return;
           }
-          // Сервер выдаёт долгоживущий токен — сохраняем для будущих подключений
-          if (data.type === 'auth_success' && data.device_token) {
-            this.authToken = data.device_token;
-            await AsyncStorage.setItem('device_token', data.device_token);
+
+          if (data.type === 'auth_pending') {
+            if (this.onMessage) this.onMessage(data);
+            return;
           }
+          if (data.type === 'auth_success') {
+            if (data.device_token) {
+              this.authToken = data.device_token;
+              await AsyncStorage.setItem('device_token', data.device_token);
+            }
+            settleOk();
+            if (this.onMessage) this.onMessage(data);
+            return;
+          }
+          if (data.type === 'auth_error' || data.type === 'auth_denied') {
+            this.shouldReconnect = false;
+            settleErr(new Error(data.message || 'Авторизация отклонена'));
+            try { this.ws.close(); } catch (e) { /* ignore */ }
+            if (this.onMessage) this.onMessage(data);
+            return;
+          }
+
           if (data.type === 'notify' && this.onNotify) {
             this.onNotify(data);
           }
@@ -68,18 +111,26 @@ export default class WebSocketService {
           console.log('WebSocket отключен');
           this._stopHeartbeat();
           if (this.onDisconnect) this.onDisconnect();
+          settleErr(new Error('Соединение закрыто до завершения авторизации'));
           this.attemptReconnect();
         };
 
         this.ws.onerror = (error) => {
           console.error('WebSocket ошибка:', error);
           if (this.onError) this.onError(error);
-          reject(error);
+          settleErr(error instanceof Error ? error : new Error('Ошибка WebSocket'));
         };
       } catch (e) {
         reject(e);
       }
     });
+  }
+
+  _clearAuthTimer() {
+    if (this._authTimer) {
+      clearTimeout(this._authTimer);
+      this._authTimer = null;
+    }
   }
 
   _startHeartbeat() {
@@ -101,6 +152,7 @@ export default class WebSocketService {
   disconnect() {
     this.shouldReconnect = false;
     this._stopHeartbeat();
+    this._clearAuthTimer();
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;

@@ -68,6 +68,18 @@ class ConnectionService {
       },
       onMessage: (data) => {
         this.lastMessage = data;
+        if (data.type === 'auth_pending') {
+          const code = data.code ? `Код: ${data.code}` : '';
+          this._showNotification({
+            title: 'JARVIS — подтверждение входа',
+            message: `Подтвердите подключение на компьютере JARVIS.\n${code}`.trim(),
+          });
+        } else if (data.type === 'auth_error' || data.type === 'auth_denied') {
+          this._showNotification({
+            title: 'JARVIS — доступ отклонён',
+            message: data.message || 'Подключение отклонено на компьютере',
+          });
+        }
         // События подключения не дублируем
         if (data.type !== 'welcome') this._emit(data);
       },

@@ -63,12 +63,122 @@ class JarvisWebSocketServer:
         """Выдать долгоживущий токен для устройства (переподключение без QR)."""
         token = secrets.token_hex(24)
         self.devices[token] = {
+            "id": secrets.token_hex(4),
             "device_name": device_name,
             "created": datetime.now().isoformat(),
             "expires": (datetime.now() + timedelta(days=365)).isoformat(),
         }
         self._save_devices()
         return token
+
+    def _ensure_device_ids(self):
+        changed = False
+        for token, data in self.devices.items():
+            if isinstance(data, dict) and not data.get("id"):
+                data["id"] = secrets.token_hex(4)
+                changed = True
+        if changed:
+            self._save_devices()
+
+    def list_devices(self):
+        """Список доверенных устройств (для окна «Безопасность»)."""
+        self._ensure_device_ids()
+        out = []
+        for token, data in self.devices.items():
+            try:
+                if datetime.now() > datetime.fromisoformat(data.get("expires", "2000-01-01T00:00:00")):
+                    continue
+            except Exception:
+                pass
+            out.append({
+                "id": data.get("id", token[:8]),
+                "device_name": data.get("device_name", "Mobile"),
+                "created": data.get("created", ""),
+                "expires": data.get("expires", ""),
+                "token_preview": token[:8] + "…",
+            })
+        return sorted(out, key=lambda x: x.get("created", ""), reverse=True)
+
+    def _kick_token_clients(self, token: str):
+        try:
+            loop = self._loop
+            if loop is None:
+                return
+            for ws, info in list(self.client_info.items()):
+                if info.get("token") == token:
+                    info["authenticated"] = False
+                    try:
+                        asyncio.run_coroutine_threadsafe(
+                            ws.close(code=4001, reason="device revoked"), loop
+                        )
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def revoke_device(self, device_id: str) -> bool:
+        """Отозвать доверенное устройство по id (или префиксу токена)."""
+        self._ensure_device_ids()
+        target = None
+        for token, data in list(self.devices.items()):
+            if data.get("id") == device_id or (device_id and token.startswith(device_id)):
+                target = token
+                break
+        if not target:
+            return False
+        self.devices.pop(target, None)
+        self._save_devices()
+        self._kick_token_clients(target)
+        self.logger.info(f"Устройство отозвано: {device_id}")
+        return True
+
+    def revoke_all_devices(self) -> int:
+        self._ensure_device_ids()
+        tokens = list(self.devices.keys())
+        self.devices.clear()
+        self._save_devices()
+        for t in tokens:
+            self._kick_token_clients(t)
+        self.logger.info(f"Отозваны все устройства: {len(tokens)}")
+        return len(tokens)
+
+    def active_connections(self):
+        out = []
+        try:
+            for ws, info in list(self.client_info.items()):
+                out.append({
+                    "device_name": info.get("device_name", "Unknown"),
+                    "address": str(info.get("address", "")),
+                    "authenticated": bool(info.get("authenticated")),
+                    "connected_at": info.get("connected_at", ""),
+                })
+        except Exception:
+            pass
+        return out
+
+    @staticmethod
+    def _generate_pair_code() -> str:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        return "".join(secrets.choice(alphabet) for _ in range(5))
+
+    async def _request_device_approval(self, device_name: str, code: str, client_address) -> bool:
+        handler = getattr(self.brain, "request_device_approval", None)
+        if handler is None:
+            self.logger.warning("Подтверждение устройства: UI недоступен — отклонено")
+            return False
+        try:
+            loop = asyncio.get_running_loop()
+            approved = await asyncio.wait_for(
+                loop.run_in_executor(None, handler, device_name, code, str(client_address)),
+                timeout=120,
+            )
+            return bool(approved)
+        except asyncio.TimeoutError:
+            self.logger.warning("Подтверждение устройства: таймаут ожидания")
+            return False
+        except Exception as e:
+            self.logger.error(f"Ошибка подтверждения устройства: {e}")
+            return False
 
     def validate_device_token(self, token: str) -> Optional[Dict]:
         """Проверить долгоживущий токен."""
@@ -133,6 +243,7 @@ class JarvisWebSocketServer:
         self.connected_clients.add(websocket)
         self.client_info[websocket] = {
             "device_name": "Unknown",
+            "address": str(client_address),
             "connected_at": datetime.now().isoformat()
         }
 
@@ -174,13 +285,42 @@ class JarvisWebSocketServer:
                         device.get("device_name") or data.get("device_name") or "Mobile"
                     )
                     self.client_info[websocket]["authenticated"] = True
+                    self.client_info[websocket]["token"] = token
                     result = {"status": "ok", "device_name": self.client_info[websocket]["device_name"]}
                 elif getattr(self.brain, "qr_connection", None) is not None:
                     qr_result = self.brain.qr_connection.validate_token(token)
                     if qr_result.get("status") == "ok":
-                        self.client_info[websocket]["device_name"] = qr_result["device_name"]
-                        self.client_info[websocket]["authenticated"] = True
-                        result = qr_result
+                        device_name = qr_result.get("device_name") or data.get("device_name") or "Mobile"
+                        require_approval = True
+                        try:
+                            require_approval = bool(self.brain.config.get("mobile.require_approval", True))
+                        except Exception:
+                            require_approval = True
+                        approved = True
+                        if require_approval:
+                            # Steam Guard-стиль: код показывается на ПК и на телефоне
+                            code = self._generate_pair_code()
+                            try:
+                                await websocket.send(json.dumps({
+                                    "type": "auth_pending",
+                                    "message": "Подтвердите подключение на компьютере JARVIS",
+                                    "code": code,
+                                    "device_name": device_name,
+                                }))
+                            except Exception:
+                                pass
+                            _addr = self.client_info.get(websocket, {}).get("address") or getattr(websocket, "remote_address", "")
+                            approved = await self._request_device_approval(device_name, code, _addr)
+                            if approved:
+                                self.logger.info(f"✅ Устройство подтверждено: {device_name} (код {code})")
+                            else:
+                                self.logger.warning(f"❌ Подключение устройства отклонено: {device_name} (код {code})")
+                        if approved:
+                            self.client_info[websocket]["device_name"] = device_name
+                            self.client_info[websocket]["authenticated"] = True
+                            result = {"status": "ok", "device_name": device_name}
+                        else:
+                            result = {"status": "error", "message": "Подключение отклонено на компьютере JARVIS"}
                     else:
                         result = qr_result
                 else:
@@ -191,6 +331,7 @@ class JarvisWebSocketServer:
                     persistent = self.issue_device_token(
                         self.client_info[websocket].get("device_name", "Mobile")
                     )
+                    self.client_info[websocket]["token"] = persistent
                     await websocket.send(json.dumps({
                         "type": "auth_success",
                         "message": "Авторизация успешна",

@@ -14,7 +14,7 @@ from typing import Optional
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QBrush
 from PyQt5.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
     QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -51,6 +51,7 @@ class ChatWindow(QWidget):
 
     response_ready = pyqtSignal(str, str)   # user_text, response
     voice_message = pyqtSignal(str, str)    # recognized text, response
+    device_approval_requested = pyqtSignal(object)  # Steam Guard-подтверждение
 
     def __init__(self, brain=None):
         super().__init__()
@@ -155,12 +156,17 @@ class ChatWindow(QWidget):
 
         self.response_ready.connect(self._on_response)
         self.voice_message.connect(self._on_voice_message)
+        self.device_approval_requested.connect(self._on_device_approval_requested)
 
         if brain is not None:
             try:
                 if not hasattr(brain, "_ui_message_callbacks"):
                     brain._ui_message_callbacks = []
                 brain._ui_message_callbacks.append(self._emit_voice_message)
+            except Exception:
+                pass
+            try:
+                brain.register_device_approval_handler(self._approval_handler)
             except Exception:
                 pass
 
@@ -278,6 +284,8 @@ class ChatWindow(QWidget):
             act_panel.triggered.connect(self.show_dashboard)
             act_qr = menu.addAction("Подключить телефон (QR)")
             act_qr.triggered.connect(self.show_qr_dialog)
+            act_sec = menu.addAction("Безопасность / Устройства")
+            act_sec.triggered.connect(self.show_devices_dialog)
             menu.addSeparator()
             self.voice_action = menu.addAction("Слушать микрофон")
             self.voice_action.setCheckable(True)
@@ -305,6 +313,96 @@ class ChatWindow(QWidget):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    # ---------------------------------------------------------- Steam Guard
+    def _approval_handler(self, device_name: str, code: str, info: str = "") -> bool:
+        """Вызывается из потока WebSocket: показать окно подтверждения на ПК и дождаться ответа."""
+        req = {
+            "device_name": str(device_name or "Устройство"),
+            "code": str(code or ""),
+            "info": str(info or ""),
+            "event": threading.Event(),
+            "approved": False,
+        }
+        try:
+            self.device_approval_requested.emit(req)
+        except Exception:
+            return False
+        try:
+            req["event"].wait(120.0)
+        except Exception:
+            pass
+        return bool(req["approved"])
+
+    def _on_device_approval_requested(self, req) -> None:
+        try:
+            self.show_chat()
+        except Exception:
+            pass
+        try:
+            if self.tray is not None:
+                self.tray.showMessage(
+                    "JARVIS — Steam Guard",
+                    f"Запрос подключения: {req.get('device_name')} · код {req.get('code')}",
+                    QSystemTrayIcon.Information,
+                    8000,
+                )
+        except Exception:
+            pass
+        approved = False
+        try:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("JARVIS — подтверждение подключения")
+            box.setText("Запрос на подключение нового устройства")
+            box.setInformativeText(
+                f"Устройство: {req.get('device_name')}\n"
+                f"Адрес: {req.get('info') or '—'}\n"
+                f"Код подтверждения: {req.get('code')}\n\n"
+                "Сверьте код с кодом в уведомлении на телефоне.\n"
+                "Разрешить этому устройству доступ к JARVIS?"
+            )
+            btn_yes = box.addButton("Разрешить", QMessageBox.AcceptRole)
+            btn_no = box.addButton("Отклонить", QMessageBox.RejectRole)
+            box.setDefaultButton(btn_no)
+            box.exec_()
+            approved = box.clickedButton() is btn_yes
+        except Exception:
+            approved = False
+        try:
+            if approved:
+                self.add_system(f"Устройство одобрено: {req.get('device_name')} (код {req.get('code')})")
+            else:
+                self.add_system(f"Подключение отклонено: {req.get('device_name')} (код {req.get('code')})")
+        except Exception:
+            pass
+        req["approved"] = approved
+        try:
+            req["event"].set()
+        except Exception:
+            pass
+
+    def show_devices_dialog(self) -> None:
+        try:
+            if getattr(self, "_devices_dialog", None) is not None:
+                try:
+                    self._devices_dialog.refresh()
+                    self._devices_dialog.show()
+                    self._devices_dialog.raise_()
+                    self._devices_dialog.activateWindow()
+                    return
+                except Exception:
+                    self._devices_dialog = None
+            from ui.devices_dialog import DevicesDialog
+            self._devices_dialog = DevicesDialog(self.brain, self)
+            self._devices_dialog.show()
+            self._devices_dialog.raise_()
+            self._devices_dialog.activateWindow()
+        except Exception as e:
+            try:
+                self.add_system(f"Не удалось открыть окно безопасности: {e}")
+            except Exception:
+                pass
 
     def show_qr_dialog(self) -> None:
         try:
