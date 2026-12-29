@@ -264,6 +264,7 @@ a = Analysis(
         'ai.voice_enhancer',
         'ui',
         'ui.main_window',
+        'ui.chat_window',
         'ui.jarvis_hologram',
         'ui.holographic_hud',
         'ui.hud',

@@ -1,0 +1,357 @@
+"""
+JARVIS Chat Window — окно общения с JARVIS (чат) с сворачиванием в трей.
+
+При закрытии окна приложение продолжает работать в фоне (голосовой режим):
+иконка остаётся в системном трее, голосовое прослушивание не останавливается.
+"""
+
+import html
+import sys
+import threading
+from pathlib import Path
+from typing import Optional
+
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QBrush
+from PyQt5.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
+)
+
+
+def _app_icon() -> QIcon:
+    """Иконка приложения: assets/jarvis.ico или нарисованная заглушка."""
+    try:
+        app_root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        for name in ("jarvis.ico", "jarvis.svg", "jarvis.png"):
+            p = app_root / "assets" / name
+            if p.is_file():
+                icon = QIcon(str(p))
+                if not icon.isNull():
+                    return icon
+    except Exception:
+        pass
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setBrush(QBrush(QColor("#04121f")))
+    painter.setPen(Qt.NoPen)
+    painter.drawEllipse(2, 2, 60, 60)
+    painter.setBrush(QBrush(QColor("#00d4ff")))
+    painter.drawEllipse(14, 14, 36, 36)
+    painter.setBrush(QBrush(QColor("#ffffff")))
+    painter.drawEllipse(25, 25, 14, 14)
+    painter.end()
+    return QIcon(pm)
+
+
+class ChatWindow(QWidget):
+    """Окно чата с JARVIS. Закрытие сворачивает окно в трей."""
+
+    response_ready = pyqtSignal(str, str)   # user_text, response
+    voice_message = pyqtSignal(str, str)    # recognized text, response
+
+    def __init__(self, brain=None):
+        super().__init__()
+        self.brain = brain
+        self._tray_active = False
+        self._allow_close = False
+        self._busy = False
+        self._tray_notified = False
+        self.tray = None
+        self.dashboard = None
+
+        self.setWindowTitle("JARVIS — чат")
+        self.setWindowIcon(_app_icon())
+        self.resize(920, 720)
+        self.setMinimumSize(640, 480)
+        self.setStyleSheet("""
+            QWidget {
+                background-color: #06101c;
+                color: #e6f4ff;
+            }
+        """)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        # Заголовок
+        header = QHBoxLayout()
+        title = QLabel("J.A.R.V.I.S.")
+        title.setStyleSheet("color:#00e5ff; font-size:20px; font-weight:bold; letter-spacing:3px;")
+        header.addWidget(title)
+        header.addStretch()
+        self.status_label = QLabel("ГОТОВ")
+        self.status_label.setStyleSheet("color:#00ff80; font-size:12px; font-weight:bold;")
+        header.addWidget(self.status_label)
+        root.addLayout(header)
+
+        # История чата
+        self.chat = QTextBrowser()
+        self.chat.setOpenExternalLinks(False)
+        self.chat.setStyleSheet("""
+            QTextBrowser {
+                background-color: #0a1a2b;
+                border: 1px solid #0e4d6e;
+                border-radius: 8px;
+                padding: 10px;
+                font-size: 13px;
+            }
+        """)
+        root.addWidget(self.chat, stretch=1)
+
+        # Поле ввода
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("Напишите сообщение JARVIS…")
+        self.input.setStyleSheet("""
+            QLineEdit {
+                background-color: #0c2135;
+                border: 1px solid #0b5d86;
+                border-radius: 6px;
+                padding: 9px 12px;
+                color: #ffffff;
+                font-size: 13px;
+            }
+            QLineEdit:focus { border: 1px solid #00e5ff; }
+        """)
+        self.input.returnPressed.connect(self._send)
+        row.addWidget(self.input, stretch=1)
+
+        self.send_btn = QPushButton("Отправить")
+        self.send_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #0b73b5;
+                color: #ffffff;
+                border: none;
+                border-radius: 6px;
+                padding: 9px 18px;
+                font-weight: bold;
+                font-size: 13px;
+            }
+            QPushButton:hover { background-color: #1192df; }
+            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+        """)
+        self.send_btn.clicked.connect(self._send)
+        row.addWidget(self.send_btn)
+        root.addLayout(row)
+
+        hint = QLabel("Закройте окно — JARVIS продолжит работать в трее и слушать голосовые команды.")
+        hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        root.addWidget(hint)
+
+        self.response_ready.connect(self._on_response)
+        self.voice_message.connect(self._on_voice_message)
+
+        if brain is not None:
+            try:
+                if not hasattr(brain, "_ui_message_callbacks"):
+                    brain._ui_message_callbacks = []
+                brain._ui_message_callbacks.append(self._emit_voice_message)
+            except Exception:
+                pass
+
+        self.add_system(
+            "Чат с JARVIS готов. Пишите сюда или говорите голосом "
+            "(слово-активация «Джарвис»)."
+        )
+
+    # ------------------------------------------------------------------ UI helpers
+    def _add_bubble(self, sender: str, text: str, user: bool = False) -> None:
+        safe = html.escape(str(text)).replace("\n", "<br>")
+        if user:
+            bg, label_color, sender_txt = "#0d4b7a", "#9fdcff", "Вы"
+            align, width = "right", "78%"
+        else:
+            bg, label_color, sender_txt = "#0c2233", "#00e5ff", "JARVIS"
+            align, width = "left", "86%"
+        self.chat.append(
+            f'<table align="{align}" width="{width}" cellspacing="0" cellpadding="8">'
+            f'<tr><td bgcolor="{bg}">'
+            f'<span style="color:{label_color}; font-size:11px; font-weight:bold;">{sender_txt} · {sender}</span><br>'
+            f'<span style="color:#ffffff; font-size:13px;">{safe}</span>'
+            f'</td></tr></table><br>'
+        )
+        sb = self.chat.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def add_user(self, text: str) -> None:
+        self._add_bubble("", text, user=True)
+
+    def add_assistant(self, text: str) -> None:
+        self._add_bubble("", text, user=False)
+
+    def add_system(self, text: str) -> None:
+        safe = html.escape(str(text)).replace("\n", "<br>")
+        self.chat.append(
+            f'<p style="color:#6fa8c9; font-size:11px; text-align:center;">{safe}</p>'
+        )
+        sb = self.chat.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.send_btn.setEnabled(not busy)
+        self.input.setEnabled(not busy)
+        if busy:
+            self.status_label.setText("ДУМАЮ…")
+            self.status_label.setStyleSheet("color:#ffcc00; font-size:12px; font-weight:bold;")
+        else:
+            self.status_label.setText("ГОТОВ")
+            self.status_label.setStyleSheet("color:#00ff80; font-size:12px; font-weight:bold;")
+            try:
+                self.input.setFocus()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ chat logic
+    def _send(self) -> None:
+        text = self.input.text().strip()
+        if not text or self._busy:
+            return
+        self.input.clear()
+        self.add_user(text)
+        self._set_busy(True)
+        threading.Thread(target=self._process, args=(text,), daemon=True).start()
+
+    def _process(self, text: str) -> None:
+        try:
+            if self.brain is not None and hasattr(self.brain, "process_command"):
+                result = self.brain.process_command(text)
+                if isinstance(result, dict):
+                    response = result.get("message") or result.get("response") or str(result)
+                else:
+                    response = str(result)
+            else:
+                response = "Мозг JARVIS недоступен."
+        except Exception as e:
+            response = f"Ошибка: {e}"
+        self.response_ready.emit(text, response)
+
+    def _on_response(self, _text: str, response: str) -> None:
+        if self._busy:
+            self._set_busy(False)
+        self.add_assistant(response)
+        try:
+            if self.brain is not None and hasattr(self.brain, "speak") and response:
+                self.brain.speak(response)
+        except Exception:
+            pass
+
+    # voice path (from brain's voice recognizer callback)
+    def _emit_voice_message(self, text: str, response: str) -> None:
+        try:
+            self.voice_message.emit(str(text), str(response or ""))
+        except Exception:
+            pass
+
+    def _on_voice_message(self, text: str, response: str) -> None:
+        self.add_user(text)
+        if response:
+            self.add_assistant(response)
+
+    # ------------------------------------------------------------------ tray
+    def enable_tray(self, app: QApplication) -> bool:
+        try:
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                return False
+            self.tray = QSystemTrayIcon(_app_icon(), self)
+            self.tray.setToolTip("JARVIS Ultimate — голосовой режим активен")
+            self._tray_menu = QMenu(self)
+            menu = self._tray_menu
+            act_chat = menu.addAction("Открыть чат")
+            act_chat.triggered.connect(self.show_chat)
+            act_panel = menu.addAction("Открыть панель")
+            act_panel.triggered.connect(self.show_dashboard)
+            menu.addSeparator()
+            self.voice_action = menu.addAction("Слушать микрофон")
+            self.voice_action.setCheckable(True)
+            self.voice_action.setChecked(True)
+            self.voice_action.triggered.connect(self._toggle_voice)
+            menu.addSeparator()
+            act_quit = menu.addAction("Выход")
+            act_quit.triggered.connect(self.quit_application)
+            self.tray.setContextMenu(menu)
+            self.tray.activated.connect(self._on_tray_activated)
+            self.tray.show()
+            app.setQuitOnLastWindowClosed(False)
+            self._tray_active = True
+            return True
+        except Exception:
+            self._tray_active = False
+            return False
+
+    def show_chat(self) -> None:
+        self.show()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def show_dashboard(self) -> None:
+        try:
+            if self.dashboard is None:
+                from ui.main_window import MainWindow
+                self.dashboard = MainWindow(self.brain)
+                self.dashboard._hide_on_close = True
+            self.dashboard.show()
+            self.dashboard.raise_()
+            self.dashboard.activateWindow()
+        except Exception:
+            pass
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.show_chat()
+
+    def _toggle_voice(self, checked: bool) -> None:
+        try:
+            vr = getattr(self.brain, "voice_recognizer", None)
+            if vr is None:
+                return
+            if checked:
+                vr.start_listening()
+            else:
+                vr.stop_listening()
+        except Exception:
+            pass
+
+    def closeEvent(self, event) -> None:
+        if self._tray_active and not self._allow_close:
+            event.ignore()
+            self.hide()
+            if not self._tray_notified and self.tray is not None:
+                self._tray_notified = True
+                try:
+                    self.tray.showMessage(
+                        "JARVIS",
+                        "Работаю в фоновом голосовом режиме. "
+                        "Двойной клик по иконке в трее — открыть чат.",
+                        QSystemTrayIcon.Information,
+                        4000,
+                    )
+                except Exception:
+                    pass
+            return
+        event.accept()
+
+    def quit_application(self) -> None:
+        self._allow_close = True
+        try:
+            if self.brain is not None and hasattr(self.brain, "stop"):
+                self.brain.stop()
+        except Exception:
+            pass
+        try:
+            if self.tray is not None:
+                self.tray.hide()
+        except Exception:
+            pass
+        try:
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
+        except Exception:
+            pass

@@ -489,8 +489,15 @@ class JarvisBrain:
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
         self.logger.info(f"Команда распознана: {text} -> {result}")
-        if isinstance(result, dict) and result.get("message"):
-            self.speak(result.get("message"))
+        message = result.get("message") if isinstance(result, dict) else ""
+        if message:
+            self.speak(message)
+        # Уведомить UI (чат), если окно открыто/свёрнуто в трей
+        for cb in list(getattr(self, "_ui_message_callbacks", []) or []):
+            try:
+                cb(text, message or "")
+            except Exception:
+                pass
 
     def speak(self, text: str):
         """Озвучить ответ J.A.R.V.I.S. (если голос включён в конфиге)."""

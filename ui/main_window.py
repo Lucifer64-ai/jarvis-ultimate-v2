@@ -634,7 +634,12 @@ class MainWindow(QMainWindow):
                                  "#00ff80" if active else "#00bfff")
 
     def closeEvent(self, event):
-        # Не закрывать полностью, а свернуть в трей (опционально)
+        # Если окно открыто из трея/чата — закрытие просто скрывает панель,
+        # приложение продолжает работать в фоновом голосовом режиме.
+        if getattr(self, "_hide_on_close", False):
+            event.ignore()
+            self.hide()
+            return
         event.accept()
 
 
@@ -655,10 +660,22 @@ def run_interface(brain=None):
         except Exception:
             pass
 
-    window = MainWindow(brain)
-    window.show()
-
-    return app.exec_()
+    # Основное окно при запуске — чат с JARVIS; закрытие сворачивает его
+    # в системный трей, а голосовой режим продолжает работать.
+    try:
+        from ui.chat_window import ChatWindow
+        window = ChatWindow(brain)
+        try:
+            window.enable_tray(app)
+        except Exception:
+            pass
+        window.show()
+        return app.exec_()
+    except Exception:
+        # Fallback: старое окно-панель
+        window = MainWindow(brain)
+        window.show()
+        return app.exec_()
 
 
 if __name__ == "__main__":
