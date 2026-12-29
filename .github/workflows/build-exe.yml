@@ -152,7 +152,7 @@ jobs:
               Write-Host "--- (нет каталога логов: $dir) ---"
             }
           }
-          $badPattern = 'llama\.cpp недоступен|scipy.*broken|Vosk не установлен|Vosk модель не найдена|Could not find PyAudio'
+          $badPattern = 'llama\.cpp недоступен|scipy.*broken|Vosk не установлен|Vosk модель не найдена|Ошибка загрузки Vosk|Failed to create a model|Could not find PyAudio'
           $jarvisLogPath = Join-Path $exeLogs "jarvis.log"
           if ((Test-Path $jarvisLogPath) -and (Select-String -Path $jarvisLogPath -Pattern $badPattern -Quiet)) {
             Write-Host "❌ Smoke: критичные ошибки в jarvis.log (LLM/scipy/голос)"

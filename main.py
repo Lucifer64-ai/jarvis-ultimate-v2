@@ -171,6 +171,34 @@ def _gui_available() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+_SINGLE_INSTANCE_HANDLE = None
+
+
+def _acquire_single_instance() -> bool:
+    """Не дать запустить второй экземпляр JARVIS (он создаёт вторую трей-иконку и слушает микрофон)."""
+    global _SINGLE_INSTANCE_HANDLE
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, "Local\\JARVIS_Ultimate_SingleInstance")
+        if not handle:
+            return True
+        ERROR_ALREADY_EXISTS = 183
+        if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+            return False
+        _SINGLE_INSTANCE_HANDLE = handle
+        return True
+    except Exception:
+        return True
+
+
 def enable_windows_autostart():
     """Включить автозапуск JARVIS при включении ПК (Windows)."""
     if os.name != "nt":
@@ -206,6 +234,19 @@ def enable_windows_autostart():
 def main():
     """Главная функция запуска JARVIS."""
     _log_stage("main() entered")
+    if not _acquire_single_instance():
+        _log_stage("second instance detected — exiting")
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                "JARVIS уже запущен.\nИконка J.A.R.V.I.S. находится в системном трее (справа внизу).",
+                "JARVIS Ultimate",
+                0x40,
+            )
+        except Exception as e:
+            print(f"JARVIS уже запущен: {e}")
+        return
     print("=" * 50)
     print("  JARVIS Ultimate v2.0.0")
     print("  AI Assistant with Learning Capabilities")

@@ -35,6 +35,14 @@ def _add_pkg_binaries(pkg_name, rel_subdir=''):
 _add_pkg_binaries('llama_cpp', 'lib')
 _add_pkg_binaries('vosk', '')
 
+# scipy 1.17 динамически импортирует подмодули array_api_compat — собираем все
+_extra_hidden = []
+try:
+    from PyInstaller.utils.hooks import collect_submodules as _collect_submodules
+    _extra_hidden += _collect_submodules('scipy._lib.array_api_compat')
+except Exception:
+    pass
+
 def _add_data(src, dst):
     """Добавить data-файл/папку только если он существует."""
     src_path = os.path.normpath(os.path.join(SPEC_DIR, src))
@@ -96,7 +104,7 @@ a = Analysis(
     pathex=[ROOT_DIR],
     binaries=binaries,
     datas=datas,
-    hiddenimports=[
+    hiddenimports=_extra_hidden + [
         # Core audio / TTS
         'pyttsx3',
         'speech_recognition',

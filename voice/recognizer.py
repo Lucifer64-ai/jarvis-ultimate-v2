@@ -5,7 +5,9 @@
 
 import os
 import io
+import re
 import json
+import time
 import threading
 import queue
 from typing import Dict, Optional, Callable, List
@@ -47,6 +49,10 @@ class VoiceRecognizer:
         # Модели
         self.whisper_model = None
         self.vosk_model = None
+
+        # Защита от эха/повторов
+        self._last_cmd_text: Optional[str] = None
+        self._last_cmd_time: float = 0.0
 
         # Инициализация
         self._init_engine()
@@ -103,22 +109,45 @@ class VoiceRecognizer:
             candidates.append(p)
         else:
             candidates.extend(r / p for r in roots)
-        for c in candidates:
+        def _valid(d):
             try:
-                if (c / "am" / "final.mdl").exists() or (c / "conf").is_dir():
-                    return c
+                # Неполные/битые каталоги (например, старый vosk-model-ru-0.42 без final.mdl) не подходят
+                return (d / "am" / "final.mdl").exists() and (d / "conf").is_dir()
             except Exception:
-                pass
-        # fallback: любая модель в models/vosk
+                return False
+
+        for c in candidates:
+            if _valid(c):
+                return c
+        # fallback: любая валидная модель в models/vosk (в т.ч. в _internal/models/vosk)
         for r in roots:
             base = r / "models" / "vosk"
             try:
                 for d in sorted(base.iterdir()):
-                    if d.is_dir() and ((d / "am" / "final.mdl").exists() or (d / "conf").is_dir()):
+                    if d.is_dir() and _valid(d):
                         return d
             except Exception:
                 continue
         return None
+
+    def _create_microphone(self, sr):
+        """Создать Microphone с учётом voice.microphone_index и залогировать устройство."""
+        kwargs = {}
+        try:
+            idx_cfg = self.config.get("voice.microphone_index", None)
+            if idx_cfg is not None and str(idx_cfg).strip().lower() not in ("", "default", "auto"):
+                kwargs["device_index"] = int(idx_cfg)
+        except Exception:
+            pass
+        mic = sr.Microphone(**kwargs)
+        try:
+            names = sr.Microphone.list_microphone_names()
+            idx = getattr(mic, "device_index", None)
+            name = names[idx] if isinstance(idx, int) and 0 <= idx < len(names) else "default"
+            self.logger.info(f"Микрофон: {name} (index={idx})")
+        except Exception:
+            pass
+        return mic
 
     def _init_vosk(self):
         """Инициализация Vosk (offline)."""
@@ -132,7 +161,7 @@ class VoiceRecognizer:
                 try:
                     import speech_recognition as sr
                     self.recognizer = sr.Recognizer()
-                    self.microphone = sr.Microphone()
+                    self.microphone = self._create_microphone(sr)
                 except Exception as _mic_err:
                     self.logger.warning(f"Микрофон недоступен: {_mic_err}")
             else:
@@ -153,7 +182,7 @@ class VoiceRecognizer:
         try:
             import speech_recognition as sr
             self.recognizer = sr.Recognizer()
-            self.microphone = sr.Microphone()
+            self.microphone = self._create_microphone(sr)
             self.logger.info("SpeechRecognition инициализирован")
         except ImportError:
             self.logger.error("SpeechRecognition не установлен")
@@ -184,6 +213,44 @@ class VoiceRecognizer:
         self.logger.info("Прослушивание остановлено")
         return {"status": "ok", "message": "Слушаю остановлено"}
 
+    def _tts_busy(self) -> bool:
+        """True, если JARVIS сейчас говорит или только что закончил (защита от эха)."""
+        try:
+            speaker = getattr(self.brain, "voice_speaker", None)
+            if speaker is not None and hasattr(speaker, "is_busy") and speaker.is_busy():
+                return True
+        except Exception:
+            pass
+        try:
+            return time.time() < float(getattr(self.brain, "_speaking_until", 0.0) or 0.0)
+        except Exception:
+            return False
+
+    def _strip_wake_word(self, text: str):
+        """Выделить слово-активацию («Джарвис»). Возвращает (очищенный текст, найдено ли)."""
+        wake_cfg = "джарвис"
+        try:
+            wake_cfg = self.config.get("voice.wake_word", "джарвис") or "джарвис"
+        except Exception:
+            pass
+        variants = {str(wake_cfg).strip().lower(), "джарвис", "жарвис", "джарвиз", "jarvis"}
+        low = text.strip().lower()
+        for w in sorted((x for x in variants if x), key=len, reverse=True):
+            m = re.search(rf"(?:^|[,\s]){re.escape(w)}(?=$|[,\s!?.:;])", low)
+            if m:
+                cleaned = (low[:m.start()] + " " + low[m.end():]).strip(" ,.!?;:")
+                cleaned = re.sub(r"\s+", " ", cleaned)
+                return cleaned, True
+        return text.strip(), False
+
+    def _is_echo(self, text: str) -> bool:
+        try:
+            if hasattr(self.brain, "is_tts_echo") and self.brain.is_tts_echo(text):
+                return True
+        except Exception:
+            pass
+        return False
+
     def _listen_loop(self):
         """Цикл прослушивания микрофона."""
         try:
@@ -197,7 +264,18 @@ class VoiceRecognizer:
 
                 while self.is_listening:
                     try:
+                        # Пока JARVIS говорит — «сливаем» аудио, чтобы не слышать себя
+                        if self._tts_busy():
+                            try:
+                                self.recognizer.listen(source, timeout=0.2, phrase_time_limit=0.4)
+                            except Exception:
+                                pass
+                            continue
+
                         audio = self.recognizer.listen(source, timeout=1.0, phrase_time_limit=10.0)
+
+                        if self._tts_busy():
+                            continue
 
                         # Обработка в отдельном потоке
                         self.recognition_thread = threading.Thread(
@@ -222,17 +300,36 @@ class VoiceRecognizer:
         """Обработка аудио и распознавание речи."""
         try:
             text = self._recognize(audio)
+            if not (text and text.strip()):
+                return
+            text = text.strip()
+            self.logger.info(f"Распознано: {text}")
 
-            if text and text.strip():
-                self.logger.info(f"Распознано: {text}")
+            if self._tts_busy() or self._is_echo(text):
+                self.logger.info(f"Игнорирую эхо собственной озвучки: {text}")
+                return
 
-                if self.on_speech_detected:
-                    self.on_speech_detected(text)
+            clean, has_wake = self._strip_wake_word(text)
+            if not has_wake:
+                self.logger.info(f"Игнорирую без слова-активации «Джарвис»: {text}")
+                return
+            if not clean:
+                return
 
-                # Обработка команды
-                if self.on_command_recognized:
-                    result = self.brain.process_command(text)
-                    self.on_command_recognized(text, result)
+            now = time.time()
+            if clean == self._last_cmd_text and now - self._last_cmd_time < 2.5:
+                self.logger.info(f"Игнорирую повтор команды: {clean}")
+                return
+            self._last_cmd_text = clean
+            self._last_cmd_time = now
+
+            if self.on_speech_detected:
+                self.on_speech_detected(clean)
+
+            # Обработка команды
+            if self.on_command_recognized:
+                result = self.brain.process_command(clean)
+                self.on_command_recognized(clean, result)
 
         except Exception as e:
             self.logger.error(f"Ошибка обработки аудио: {e}")
@@ -266,18 +363,36 @@ class VoiceRecognizer:
             return None
 
     def _recognize_vosk(self, audio) -> Optional[str]:
-        """Распознавание через Vosk."""
+        """Распознавание через Vosk (raw PCM 16-bit, данные подаём чанками + FinalResult)."""
         try:
             from vosk import KaldiRecognizer
             import json
 
             rec = KaldiRecognizer(self.vosk_model, self.sample_rate)
-            audio_data = audio.get_wav_data(convert_rate=self.sample_rate)
-
-            if rec.AcceptWaveform(audio_data):
-                result = json.loads(rec.Result())
-                return result.get("text", "").strip()
-            return None
+            # ВАЖНО: Vosk принимает сырой PCM, а не WAV с заголовком
+            raw = audio.get_raw_data(convert_rate=self.sample_rate, convert_width=2)
+            if not raw:
+                return None
+            parts = []
+            chunk_size = 4000
+            for i in range(0, len(raw), chunk_size):
+                chunk = raw[i:i + chunk_size]
+                try:
+                    if rec.AcceptWaveform(chunk):
+                        res = json.loads(rec.Result())
+                        t = (res.get("text") or "").strip()
+                        if t:
+                            parts.append(t)
+                except Exception:
+                    continue
+            try:
+                final = json.loads(rec.FinalResult())
+                t = (final.get("text") or "").strip()
+                if t:
+                    parts.append(t)
+            except Exception:
+                pass
+            return " ".join(parts).strip() or None
         except Exception as e:
             self.logger.error(f"Ошибка Vosk: {e}")
             return None

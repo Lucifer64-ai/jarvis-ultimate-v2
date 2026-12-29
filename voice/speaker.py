@@ -34,18 +34,37 @@ class VoiceSpeaker:
 
         # Очередь фраз: синтез/воспроизведение не блокируют GUI и команды
         self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=16)
+        self._busy = False
         self._worker = threading.Thread(target=self._speak_worker, daemon=True)
         self._worker.start()
 
+    def is_busy(self) -> bool:
+        """True, пока JARVIS говорит или в очереди есть фразы."""
+        try:
+            return bool(self._busy or (not self._queue.empty()))
+        except Exception:
+            return False
+
     def _speak_worker(self):
+        import time as _time
         while True:
             text = self._queue.get()
             if text is None:
                 break
+            self._busy = True
             try:
                 self._speak_now(text)
             except Exception as e:
                 self.brain.logger.error(f"Ошибка синтеза речи: {e}")
+            finally:
+                self._busy = False
+                try:
+                    # Небольшая пауза после речи, чтобы микрофон не ловил хвост эха
+                    self.brain._speaking_until = max(
+                        getattr(self.brain, "_speaking_until", 0.0), _time.time() + 1.2
+                    )
+                except Exception:
+                    pass
 
     def _init_engines(self, brain):
         # Primary: Piper TTS

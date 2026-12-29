@@ -1,6 +1,7 @@
 """JARVIS Brain - Главный контроллер и обработка команд"""
 
 import logging
+import time
 from typing import Dict, Optional
 from pathlib import Path
 
@@ -81,6 +82,8 @@ class JarvisBrain:
         self.running = False
         self.pending_destructive_action = None
         self.quiet_mode = False
+        self._speaking_until = 0.0
+        self._recent_spoken = []
         self.gui_enabled = self.config.get("ui.hud_enabled", True)
         self.logger.info("JARVIS Brain инициализирован")
         self._init_modules()
@@ -488,6 +491,9 @@ class JarvisBrain:
 
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
+        if self.is_tts_echo(text):
+            self.logger.info(f"Игнорирую эхо собственной озвучки: {text}")
+            return
         self.logger.info(f"Команда распознана: {text} -> {result}")
         message = result.get("message") if isinstance(result, dict) else ""
         if message:
@@ -499,6 +505,41 @@ class JarvisBrain:
             except Exception:
                 pass
 
+    @staticmethod
+    def _normalize_speech_text(text: str) -> str:
+        import re as _re
+        s = str(text or "").lower().replace("ё", "е")
+        s = _re.sub(r"[^a-zа-я0-9\s]", " ", s)
+        return " ".join(s.split())
+
+    def _note_spoken(self, text: str) -> None:
+        """Запомнить озвученную фразу, чтобы распознать её эхо с микрофона."""
+        norm = self._normalize_speech_text(text)
+        if not norm:
+            return
+        now = time.time()
+        recent = [x for x in (getattr(self, "_recent_spoken", []) or []) if now - x[0] < 30.0]
+        recent.append((now, norm))
+        self._recent_spoken = recent[-20:]
+        self._speaking_until = max(getattr(self, "_speaking_until", 0.0), now + max(2.0, len(norm) / 10.0))
+
+    def is_tts_echo(self, text: str) -> bool:
+        """Похожа ли распознанная фраза на собственную озвучку JARVIS (эхо)."""
+        norm = self._normalize_speech_text(text)
+        if not norm:
+            return False
+        now = time.time()
+        for ts, spoken in (getattr(self, "_recent_spoken", []) or []):
+            if now - ts > 30.0:
+                continue
+            if norm in spoken or spoken in norm:
+                return True
+            words = set(norm.split())
+            sp_words = set(spoken.split())
+            if words and len(words & sp_words) / len(words) >= 0.8:
+                return True
+        return False
+
     def speak(self, text: str):
         """Озвучить ответ J.A.R.V.I.S. (если голос включён в конфиге)."""
         if not text:
@@ -509,6 +550,7 @@ class JarvisBrain:
         if speaker is None:
             return
         try:
+            self._note_spoken(str(text))
             speaker.speak(str(text))
         except Exception as e:
             self.logger.debug(f"Озвучка недоступна: {e}")
@@ -878,6 +920,8 @@ class JarvisBrain:
             "выключи компьютер", "выключи пк", "заверши работу",
             "перезагрузи компьютер", "перезагрузи пк", "рестарт",
             "спящий режим", "гибернация", "выход из системы",
+            "режим сна", "усни", "уснуть", "выключи экран",
+            "заблокируй экран", "заблокируй компьютер",
             "убеди процесс", "закрой процесс", "уничтожь процесс",
             "удали файл",
         )
