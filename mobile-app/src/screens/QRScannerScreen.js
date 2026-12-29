@@ -1,22 +1,23 @@
 import React, { useState } from 'react';
 import {
   View, Text, TextInput, StyleSheet, Alert, TouchableOpacity,
-  ScrollView, KeyboardAvoidingView, Platform,
+  ScrollView, KeyboardAvoidingView, Platform, PermissionsAndroid, NativeModules,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import connection from '../services/connection';
-import { colors, common, spacing, radius } from '../theme';
+import { colors, common, spacing } from '../theme';
 
 export default function QRScannerScreen({ navigation }) {
   const [qrDataText, setQrDataText] = useState('');
+  const [scanning, setScanning] = useState(false);
 
-  const saveConnection = async () => {
+  const connectWithJsonText = async (rawText) => {
     let qrData;
     try {
-      qrData = JSON.parse(qrDataText);
+      qrData = JSON.parse(rawText);
     } catch {
-      Alert.alert('Ошибка', 'Вставьте корректные JSON-данные из QR-кода JARVIS');
+      Alert.alert('Ошибка', 'Некорректные JSON-данные из QR-кода JARVIS');
       return;
     }
 
@@ -33,7 +34,7 @@ export default function QRScannerScreen({ navigation }) {
     }
 
     if (qrData.expires_at && Date.now() / 1000 > Number(qrData.expires_at)) {
-      Alert.alert('Ошибка', 'QR-код истёк. Создайте новый на компьютере.');
+      Alert.alert('Ошибка', 'QR-код истёк. Создайте новый QR на компьютере.');
       return;
     }
 
@@ -57,15 +58,75 @@ export default function QRScannerScreen({ navigation }) {
     }
   };
 
+  const saveConnection = async () => {
+    const raw = qrDataText.trim();
+    if (!raw) {
+      Alert.alert('Ошибка', 'Отсканируйте QR-код или вставьте JSON подключения');
+      return;
+    }
+    await connectWithJsonText(raw);
+  };
+
+  const scanWithCamera = async () => {
+    if (scanning) return;
+    try {
+      if (Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.CAMERA,
+          {
+            title: 'Доступ к камере',
+            message: 'Камера нужна для сканирования QR-кода JARVIS',
+            buttonPositive: 'Разрешить',
+            buttonNegative: 'Отмена',
+          }
+        );
+        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert('Нет доступа к камере', 'Разрешите доступ к камере в настройках приложения');
+          return;
+        }
+      }
+
+      const native = NativeModules.JarvisNative;
+      if (!native || !native.scanQr) {
+        Alert.alert('Камера недоступна', 'В этой сборке нет модуля сканирования — вставьте JSON вручную');
+        return;
+      }
+
+      setScanning(true);
+      const text = await native.scanQr();
+      if (text) {
+        setQrDataText(text);
+        await connectWithJsonText(text);
+      }
+    } catch (e) {
+      if (e && e.code === 'QR_CANCELLED') return;
+      Alert.alert('Ошибка сканирования', (e && e.message) || 'Не удалось считать QR-код');
+    } finally {
+      setScanning(false);
+    }
+  };
+
   return (
     <SafeAreaView style={common.screen} edges={['bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={common.content} keyboardShouldPersistTaps="handled">
           <Text style={common.title}>Подключение</Text>
-          <Text style={common.subtitle}>Скопируйте JSON с компьютера (JARVIS → подключение по QR)</Text>
+          <Text style={common.subtitle}>
+            Нажмите «Сканировать QR камерой» и наведите на QR-код в окне JARVIS на компьютере
+          </Text>
 
           <View style={common.card}>
-            <Text style={styles.label}>JSON подключения</Text>
+            <TouchableOpacity
+              style={[common.button, scanning && { opacity: 0.6 }]}
+              onPress={scanWithCamera}
+              disabled={scanning}
+            >
+              <Text style={common.buttonText}>
+                {scanning ? 'Сканирование...' : 'Сканировать QR камерой'}
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={styles.label}>Или вставьте JSON подключения вручную</Text>
             <TextInput
               style={[common.input, styles.multiline]}
               value={qrDataText}
@@ -91,8 +152,8 @@ export default function QRScannerScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  label: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6 },
-  multiline: { minHeight: 150, marginBottom: spacing.lg },
+  label: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: spacing.md },
+  multiline: { minHeight: 130, marginBottom: spacing.lg },
   cancelBtn: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.sm },
   cancelText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
 });

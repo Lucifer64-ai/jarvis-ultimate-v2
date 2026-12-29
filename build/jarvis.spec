@@ -276,6 +276,7 @@ a = Analysis(
         'ui',
         'ui.main_window',
         'ui.chat_window',
+        'ui.qr_dialog',
         'ui.jarvis_hologram',
         'ui.holographic_hud',
         'ui.hud',

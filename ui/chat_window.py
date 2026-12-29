@@ -83,6 +83,16 @@ class ChatWindow(QWidget):
         title.setStyleSheet("color:#00e5ff; font-size:20px; font-weight:bold; letter-spacing:3px;")
         header.addWidget(title)
         header.addStretch()
+        self.qr_btn = QPushButton("📱 Подключить телефон")
+        self.qr_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #0b5d86; color: #ffffff; border: none;
+                border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #1192df; }
+        """)
+        self.qr_btn.clicked.connect(self.show_qr_dialog)
+        header.addWidget(self.qr_btn)
         self.status_label = QLabel("ГОТОВ")
         self.status_label.setStyleSheet("color:#00ff80; font-size:12px; font-weight:bold;")
         header.addWidget(self.status_label)
@@ -266,6 +276,8 @@ class ChatWindow(QWidget):
             act_chat.triggered.connect(self.show_chat)
             act_panel = menu.addAction("Открыть панель")
             act_panel.triggered.connect(self.show_dashboard)
+            act_qr = menu.addAction("Подключить телефон (QR)")
+            act_qr.triggered.connect(self.show_qr_dialog)
             menu.addSeparator()
             self.voice_action = menu.addAction("Слушать микрофон")
             self.voice_action.setCheckable(True)
@@ -273,6 +285,8 @@ class ChatWindow(QWidget):
             self.voice_action.triggered.connect(self._toggle_voice)
             self.voices_menu = menu.addMenu("Голос")
             self._refresh_voices_menu()
+            self.mics_menu = menu.addMenu("Микрофон")
+            self._refresh_mics_menu()
             menu.addSeparator()
             act_quit = menu.addAction("Выход")
             act_quit.triggered.connect(self.quit_application)
@@ -291,6 +305,28 @@ class ChatWindow(QWidget):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+
+    def show_qr_dialog(self) -> None:
+        try:
+            if getattr(self, "_qr_dialog", None) is not None:
+                try:
+                    self._qr_dialog.refresh()
+                    self._qr_dialog.show()
+                    self._qr_dialog.raise_()
+                    self._qr_dialog.activateWindow()
+                    return
+                except Exception:
+                    self._qr_dialog = None
+            from ui.qr_dialog import QRDialog
+            self._qr_dialog = QRDialog(self.brain, self)
+            self._qr_dialog.show()
+            self._qr_dialog.raise_()
+            self._qr_dialog.activateWindow()
+        except Exception as e:
+            try:
+                self.add_system(f"Не удалось открыть QR-код: {e}")
+            except Exception:
+                pass
 
     def show_dashboard(self) -> None:
         try:
@@ -347,6 +383,65 @@ class ChatWindow(QWidget):
             self._voice_group = group
         except Exception:
             pass
+
+    def _refresh_mics_menu(self) -> None:
+        try:
+            self.mics_menu.clear()
+        except Exception:
+            return
+        self._mic_group = None
+        vr = getattr(self.brain, "voice_recognizer", None)
+        if vr is None or not hasattr(vr, "list_microphones"):
+            self.mics_menu.addAction("(микрофон недоступен)")
+            return
+        try:
+            from PyQt5.QtWidgets import QAction, QActionGroup
+            group = QActionGroup(self)
+            group.setExclusive(True)
+            cur_idx = None
+            try:
+                mic = getattr(vr, "microphone", None)
+                cur_idx = getattr(mic, "device_index", None) if mic is not None else None
+            except Exception:
+                pass
+            act_default = QAction("По умолчанию", self)
+            act_default.setCheckable(True)
+            act_default.setChecked(cur_idx is None)
+            group.addAction(act_default)
+            act_default.triggered.connect(lambda: self._select_microphone(None))
+            self.mics_menu.addAction(act_default)
+            seen = set()
+            for idx, name in vr.list_microphones():
+                label = f"{idx}: {name}"
+                if label in seen:
+                    continue
+                seen.add(label)
+                act = QAction(label, self)
+                act.setCheckable(True)
+                act.setChecked(cur_idx == idx)
+                group.addAction(act)
+                act.triggered.connect(lambda _checked=False, _i=idx: self._select_microphone(_i))
+                self.mics_menu.addAction(act)
+            self._mic_group = group
+        except Exception:
+            pass
+
+    def _select_microphone(self, idx) -> None:
+        vr = getattr(self.brain, "voice_recognizer", None)
+        if vr is None or not hasattr(vr, "set_microphone"):
+            return
+        res = vr.set_microphone(idx)
+        if isinstance(res, dict) and res.get("status") == "ok":
+            self._refresh_mics_menu()
+            try:
+                self.add_system(f"Микрофон переключён: {'по умолчанию' if idx is None else idx}")
+            except Exception:
+                pass
+        else:
+            try:
+                self.add_system(f"Не удалось переключить микрофон: {res}")
+            except Exception:
+                pass
 
     def _select_voice(self, name: str) -> None:
         speaker = getattr(self.brain, "voice_speaker", None)

@@ -1,5 +1,6 @@
 package com.jarvisultimate;
 
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -81,6 +82,42 @@ public class JarvisNativeModule extends ReactContextBaseJavaModule {
       promise.resolve(true);
     } catch (Exception e) {
       promise.reject("SERVICE_ERROR", e);
+    }
+  }
+
+  public static final int QR_SCAN_REQUEST = 4711;
+  private static Promise qrScanPromise;
+
+  @ReactMethod
+  public void scanQr(Promise promise) {
+    try {
+      Activity activity = getCurrentActivity();
+      if (activity == null) {
+        promise.reject("NO_ACTIVITY", "Нет активного окна приложения");
+        return;
+      }
+      if (qrScanPromise != null) {
+        try { qrScanPromise.reject("QR_BUSY", "Сканирование уже запущено"); } catch (Exception ignored) {}
+      }
+      qrScanPromise = promise;
+      Intent intent = new Intent(activity, QrScannerActivity.class);
+      activity.startActivityForResult(intent, QR_SCAN_REQUEST);
+    } catch (Exception e) {
+      qrScanPromise = null;
+      promise.reject("QR_ERROR", e);
+    }
+  }
+
+  public static void handleQrScanResult(int requestCode, int resultCode, Intent data) {
+    if (requestCode != QR_SCAN_REQUEST || qrScanPromise == null) return;
+    Promise promise = qrScanPromise;
+    qrScanPromise = null;
+    if (resultCode == Activity.RESULT_OK && data != null && data.hasExtra("data")) {
+      promise.resolve(data.getStringExtra("data"));
+    } else if (data != null && data.hasExtra("error")) {
+      promise.reject("QR_ERROR", data.getStringExtra("error"));
+    } else {
+      promise.reject("QR_CANCELLED", "Сканирование отменено");
     }
   }
 

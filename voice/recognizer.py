@@ -213,6 +213,35 @@ class VoiceRecognizer:
         self.logger.info("Прослушивание остановлено")
         return {"status": "ok", "message": "Слушаю остановлено"}
 
+    def list_microphones(self):
+        """Список входных устройств: [(index, name), ...]."""
+        try:
+            import speech_recognition as sr
+            return list(enumerate(sr.Microphone.list_microphone_names()))
+        except Exception:
+            return []
+
+    def set_microphone(self, index):
+        """Переключить микрофон по индексу (None — системный по умолчанию)."""
+        try:
+            import speech_recognition as sr
+            idx = None if index in (None, "", "default", "auto") else int(index)
+            new_mic = sr.Microphone(device_index=idx)
+            was_listening = bool(self.is_listening)
+            if was_listening:
+                self.stop_listening()
+            self.microphone = new_mic
+            try:
+                self.brain.config.set("voice.microphone_index", idx if idx is not None else "default")
+                self.brain.config.save()
+            except Exception:
+                pass
+            if was_listening:
+                self.start_listening()
+            return {"status": "ok", "message": f"Микрофон: {index}"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
     def _tts_busy(self) -> bool:
         """True, если JARVIS сейчас говорит или только что закончил (защита от эха)."""
         try:

@@ -87,6 +87,7 @@ class QRConnectionManager:
             return {
                 "status": "ok",
                 "qr_path": str(qr_path),
+                "qr_data": qr_data,
                 "auth_token": token,
                 "expires_at": expires_at,
                 "server_url": f"{'wss' if self.tls_enabled else 'ws'}://{self.server_ip}:{self.server_port}",
