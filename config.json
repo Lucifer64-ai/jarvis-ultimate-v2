@@ -1,0 +1,250 @@
+{
+  "app_name": "JARVIS Ultimate",
+  "version": "2.0.0",
+  "debug": false,
+  "ai": {
+    "provider": "local",
+    "model": "gpt-4",
+    "api_key": "",
+    "ollama": {
+      "base_url": "http://localhost:11434",
+      "default_model": "llama3.2",
+      "auto_download": true
+    },
+    "llama_cpp": {
+      "model_path": "models/llm/qwen2.5-14b-instruct-q4_k_m.gguf",
+      "n_ctx": 8192,
+      "n_threads": "auto",
+      "n_gpu_layers": 0,
+      "temperature": 0.7,
+      "max_tokens": 512,
+      "auto_download": true,
+      "model_dir": "models/llm",
+      "max_ram_gb": 20,
+      "cpu_only": true,
+      "lazy_load": true
+    },
+    "vision_model": "gpt-4o-mini"
+  },
+  "tts": {
+    "primary_engine": "silero",
+    "fallback_engine": "piper",
+    "silero": {
+      "enabled": true,
+      "model_path": "models/tts/silero/v5_6_ru.pt",
+      "speaker": "aidar",
+      "sample_rate": 48000
+    },
+    "piper": {
+      "enabled": true,
+      "model_path": "",
+      "model_dir": "models/tts",
+      "sample_rate": 16000,
+      "length_scale": 1.0,
+      "pitch": 1.0,
+      "noise_scale": 0.55,
+      "noise_w": 0.75,
+      "sentence_silence": 0.22,
+      "volume": 1.0
+    }
+  },
+  "vector_memory": {
+    "enabled": true,
+    "persist_dir": "data/vector_memory",
+    "collection_name": "jarvis_memory",
+    "embedding_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "top_k": 5,
+    "threshold": 0.35
+  },
+  "plugins": {
+    "enabled": true,
+    "auto_load": true
+  },
+  "voice": {
+    "enabled": true,
+    "engine": "vosk",
+    "language": "ru-RU",
+    "wake_word": "джарвис",
+    "rate": 175,
+    "vosk": {
+      "model_path": "models/vosk/vosk-model-small-ru-0.22",
+      "auto_download": false
+    }
+  },
+  "ui": {
+    "theme": "dark",
+    "hud_enabled": true,
+    "transparency": 0.9
+  },
+  "smart_home": {
+    "enabled": false,
+    "provider": "home_assistant",
+    "url": "",
+    "token": ""
+  },
+  "voice_personality": {
+    "enabled": true,
+    "sir_name": "Сэр",
+    "accent": "british",
+    "gender": "male",
+    "sarcasm": false,
+    "mood": "professional"
+  },
+  "proactive_assistant": {
+    "enabled": true,
+    "morning_report": true,
+    "morning_hour": 8,
+    "system_alerts": true,
+    "reminders": true,
+    "cpu_threshold": 90,
+    "ram_threshold": 90,
+    "disk_threshold": 90,
+    "battery_low": 20,
+    "evening_hour": 22
+  },
+  "system_monitor": {
+    "enabled": true,
+    "interval": 5,
+    "history_size": 60
+  },
+  "macro_automation": {
+    "enabled": true
+  },
+  "file_organizer": {
+    "enabled": true,
+    "watch_downloads": true,
+    "auto_organize": false,
+    "target_folder": "",
+    "subfolder_structure": true
+  },
+  "face_recognition": {
+    "enabled": false,
+    "wake_on_face": false,
+    "tolerance": 0.6,
+    "camera_id": 0,
+    "recognition_interval": 3
+  },
+  "user_memory": {
+    "enabled": true,
+    "language": "ru",
+    "memory_file": "data/user_memory.json",
+    "max_history": 100
+  },
+  "data_connectors": {
+    "enabled": true,
+    "local_documents": {
+      "type": "local",
+      "enabled": true,
+      "folder_path": "data/documents",
+      "supported_extensions": [
+        ".txt",
+        ".md",
+        ".pdf",
+        ".docx",
+        ".json",
+        ".csv"
+      ],
+      "recursive": true
+    },
+    "google_drive": {
+      "type": "google_drive",
+      "enabled": false,
+      "credentials_path": "config/google_credentials.json",
+      "token_path": "config/google_token.json",
+      "folder_ids": []
+    }
+  },
+  "agent_memory": {
+    "enabled": true,
+    "memory_dir": "data/agent_memory",
+    "max_short_term": 20,
+    "max_episodic": 100
+  },
+  "rag_system": {
+    "enabled": true,
+    "persist_dir": "data/rag_memory",
+    "collection_name": "jarvis_rag",
+    "embedding_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "top_k": 5,
+    "threshold": 0.35
+  },
+  "subtask_decomposer": {
+    "enabled": true,
+    "max_subtasks": 5
+  },
+  "holographic_hud": {
+    "enabled": true,
+    "fullscreen": true,
+    "opacity": 0.85,
+    "refresh_rate": 1000,
+    "width": 1280,
+    "height": 720,
+    "position_x": 0,
+    "position_y": 0
+  },
+  "automation": {
+    "enabled": true,
+    "schedule_check_interval": 60
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "jarvis.log",
+    "max_size_mb": 10
+  },
+  "game_agent": {
+    "enabled": true,
+    "require_confirmation": true,
+    "max_steps": 10,
+    "step_delay": 1.0,
+    "max_seconds": 120,
+    "vision_model": "gpt-4o-mini",
+    "allowed_keys": [
+      "up",
+      "down",
+      "left",
+      "right",
+      "enter",
+      "space",
+      "esc",
+      "tab",
+      "w",
+      "a",
+      "s",
+      "d",
+      "e",
+      "f",
+      "q",
+      "r",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+    ]
+  },
+  "learning": {
+    "enabled": true,
+    "auto_analyze_patterns": true,
+    "min_confidence": 0.7
+  },
+  "gaming_mode": {
+    "enabled": false,
+    "n_threads": 6,
+    "n_ctx": 2048,
+    "small_model_path": "",
+    "short_history": 6,
+    "unload_llm": false,
+    "pause_hud": false,
+    "pause_system_monitor": true,
+    "pause_proactive": true,
+    "pause_voice": false
+  },
+  "mobile": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8080,
+    "require_approval": true,
+    "secret": "",
+    "persistent_connection": true
+  }
+}

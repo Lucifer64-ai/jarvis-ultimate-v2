@@ -1,0 +1,56 @@
+# VSVersionInfo for JARVIS Ultimate
+# Windows version metadata for PyInstaller executable
+# Format: tuple-based structure with proper parentheses nesting
+
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(2, 0, 0, 0),
+    prodvers=(2, 0, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '040904B0',
+          [
+            StringStruct('CompanyName', 'JARVIS Team'),
+            StringStruct('FileDescription', 'JARVIS Ultimate - AI Assistant'),
+            StringStruct('FileVersion', '2.0.0.0'),
+            StringStruct('InternalName', 'JARVIS.exe'),
+            StringStruct('LegalCopyright', 'Copyright (C) 2024-2026 JARVIS Team'),
+            StringStruct('OriginalFilename', 'JARVIS.exe'),
+            StringStruct('ProductName', 'JARVIS Ultimate'),
+            StringStruct('ProductVersion', '2.0.0.0'),
+            StringStruct('Comments', 'AI Assistant with Full System Control')
+          ]
+        ),
+        StringTable(
+          '041904B0',
+          [
+            StringStruct('CompanyName', 'JARVIS Team'),
+            StringStruct('FileDescription', 'JARVIS Ultimate - ИИ Ассистент'),
+            StringStruct('FileVersion', '2.0.0.0'),
+            StringStruct('InternalName', 'JARVIS.exe'),
+            StringStruct('LegalCopyright', 'Copyright (C) 2024-2026 JARVIS Team'),
+            StringStruct('OriginalFilename', 'JARVIS.exe'),
+            StringStruct('ProductName', 'JARVIS Ultimate'),
+            StringStruct('ProductVersion', '2.0.0.0'),
+            StringStruct('Comments', 'ИИ Ассистент с полным контролем системы')
+          ]
+        )
+      ]
+    ),
+    VarFileInfo(
+      [
+        VarStruct('Translation', [1033, 1200]),
+        VarStruct('Translation', [1049, 1200])
+      ]
+    )
+  ]
+)

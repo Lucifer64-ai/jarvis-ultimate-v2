@@ -1,0 +1,271 @@
+"""Диалог подключения телефона к JARVIS: QR-код, локальная сеть и интернет-туннель."""
+
+import json
+import threading
+
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QPixmap
+from PyQt5.QtWidgets import (
+    QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout,
+)
+
+
+class QRDialog(QDialog):
+    """Показывает QR-код для подключения Android-приложения JARVIS."""
+
+    tunnel_ready = pyqtSignal(object)
+
+    def __init__(self, brain, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self._json = ""
+        self._qr_path = ""
+        self._remote = None
+        self._starting_tunnel = False
+
+        self.setWindowTitle("Подключение телефона — JARVIS")
+        self.resize(520, 720)
+        self.setStyleSheet("""
+            QDialog { background-color: #06101c; color: #e6f4ff; }
+            QLabel { color: #e6f4ff; }
+            QPushButton {
+                background-color: #0b73b5; color: #ffffff; border: none;
+                border-radius: 6px; padding: 8px 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #1192df; }
+            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+            QComboBox {
+                background-color: #0a1a2b; color: #bfe9ff;
+                border: 1px solid #0e4d6e; border-radius: 4px; padding: 4px;
+            }
+            QTextEdit {
+                background-color: #0a1a2b; color: #bfe9ff;
+                border: 1px solid #0e4d6e; border-radius: 6px;
+                font-family: 'Consolas', monospace; font-size: 11px;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+
+        title = QLabel("Подключение Android-приложения")
+        title.setStyleSheet("color:#00e5ff; font-size:18px; font-weight:bold;")
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+
+        self.info = QLabel("")
+        self.info.setAlignment(Qt.AlignCenter)
+        self.info.setWordWrap(True)
+        self.info.setStyleSheet("color:#9fdcff; font-size:12px;")
+        layout.addWidget(self.info)
+
+        # Выбор IP для локальной сети (LAN / Tailscale)
+        net_row = QHBoxLayout()
+        net_label = QLabel("Сеть:")
+        net_label.setStyleSheet("color:#9fdcff; font-size:12px;")
+        net_row.addWidget(net_label)
+        self.ip_combo = QComboBox()
+        net_row.addWidget(self.ip_combo, stretch=1)
+        layout.addLayout(net_row)
+
+        self.qr_label = QLabel()
+        self.qr_label.setAlignment(Qt.AlignCenter)
+        self.qr_label.setMinimumSize(360, 360)
+        self.qr_label.setStyleSheet("background-color: #ffffff; border-radius: 8px; padding: 6px;")
+        layout.addWidget(self.qr_label, stretch=1)
+
+        self.hint = QLabel("")
+        self.hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+
+        self.json_view = QTextEdit()
+        self.json_view.setReadOnly(True)
+        self.json_view.setMaximumHeight(100)
+        layout.addWidget(self.json_view)
+
+        mode_row = QHBoxLayout()
+        self.local_btn = QPushButton("Локальная сеть (Wi-Fi)")
+        self.local_btn.clicked.connect(self.use_local)
+        self.tunnel_btn = QPushButton("🌐 Через интернет")
+        self.tunnel_btn.clicked.connect(self.start_tunnel)
+        mode_row.addWidget(self.local_btn)
+        mode_row.addWidget(self.tunnel_btn)
+        layout.addLayout(mode_row)
+
+        row = QHBoxLayout()
+        self.copy_btn = QPushButton("Копировать JSON")
+        self.copy_btn.clicked.connect(self._copy)
+        self.refresh_btn = QPushButton("Обновить QR")
+        self.refresh_btn.clicked.connect(self.refresh)
+        self.close_btn = QPushButton("Закрыть")
+        self.close_btn.clicked.connect(self.close)
+        row.addWidget(self.copy_btn)
+        row.addWidget(self.refresh_btn)
+        row.addWidget(self.close_btn)
+        layout.addLayout(row)
+
+        self.tunnel_ready.connect(self._on_tunnel_ready)
+
+        try:
+            mgr = self._ensure_manager()
+            ips = mgr.candidate_ips() or [mgr.server_ip]
+        except Exception:
+            ips = ["127.0.0.1"]
+        self.ip_combo.blockSignals(True)
+        for ip in ips:
+            label = ip
+            if ip.startswith("100."):
+                label = f"{ip}  (Tailscale VPN)"
+            elif ip.startswith("192.168."):
+                label = f"{ip}  (Wi-Fi/LAN)"
+            else:
+                label = f"{ip}  (локальная сеть)"
+            self.ip_combo.addItem(label, ip)
+        self.ip_combo.blockSignals(False)
+        self.ip_combo.currentIndexChanged.connect(self._on_ip_changed)
+
+        # Если туннель уже запущен — показываем интернет-режим
+        try:
+            from core.tunnel import get_tunnel_manager
+            st = get_tunnel_manager(self.brain).state()
+            if st.get("running"):
+                self._remote = {
+                    "status": "ok",
+                    "host": st.get("host"),
+                    "port": 443,
+                    "tls": True,
+                    "ws_url": st.get("ws_url"),
+                    "api_url": st.get("api_url"),
+                }
+        except Exception:
+            pass
+
+        self.refresh()
+
+    def _ensure_manager(self):
+        mgr = getattr(self.brain, "qr_connection", None)
+        if mgr is None:
+            from core.qr_connection import create_qr_connection_manager
+            mgr = create_qr_connection_manager(self.brain)
+            self.brain.qr_connection = mgr
+        return mgr
+
+    def _on_ip_changed(self, _idx):
+        if self._remote is None:
+            self.refresh()
+
+    def _overrides(self):
+        mgr = self._ensure_manager()
+        if self._remote and self._remote.get("status") == "ok" and self._remote.get("ws_url"):
+            return {
+                "server_ip": self._remote.get("host"),
+                "server_port": self._remote.get("port") or 443,
+                "tls": True,
+                "ws_url": self._remote.get("ws_url"),
+                "api_url": self._remote.get("api_url"),
+            }
+        ip = self.ip_combo.currentData() or mgr.server_ip
+        return {"server_ip": ip, "server_port": mgr.server_port, "tls": bool(mgr.tls_enabled)}
+
+    def refresh(self):
+        try:
+            mgr = self._ensure_manager()
+            res = mgr.generate_connection_qr(device_name="Android", **self._overrides())
+        except Exception as e:
+            self.info.setText(f"Ошибка генерации QR: {e}")
+            return
+        if not isinstance(res, dict) or res.get("status") != "ok":
+            self.info.setText(f"Ошибка: {res.get('message', 'не удалось создать QR')}")
+            return
+        self._qr_path = res.get("qr_path", "")
+        pix = QPixmap(self._qr_path)
+        if not pix.isNull():
+            self.qr_label.setPixmap(
+                pix.scaled(340, 340, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+        else:
+            self.qr_label.setText(f"QR сохранён:\n{self._qr_path}")
+        qr_data = res.get("qr_data") or {}
+        self._json = json.dumps(qr_data, ensure_ascii=False, indent=2)
+        self.json_view.setPlainText(self._json)
+
+        if qr_data.get("ws_url"):
+            self.info.setText(
+                "Режим: через интернет (Cloudflare Tunnel)\n"
+                f"WebSocket: {qr_data.get('ws_url')}\n"
+                f"API: {qr_data.get('api_url') or '—'}\n"
+                "QR действует 5 минут (туннель работает, пока запущен JARVIS)"
+            )
+            self.hint.setText(
+                "Телефон может быть в любой сети (мобильный интернет/другой Wi-Fi).\n"
+                "На ПК нужен интернет. Откройте JARVIS на телефоне → «Сканировать QR камерой»."
+            )
+        else:
+            ip = qr_data.get("server_ip")
+            kind = "Tailscale VPN" if str(ip).startswith("100.") else "локальная сеть"
+            self.info.setText(
+                f"Режим: {kind}   IP: {ip}:{qr_data.get('server_port')}\n"
+                "QR действует 5 минут"
+            )
+            self.hint.setText(
+                "1. Телефон и ПК в одной Wi-Fi сети (или оба в Tailscale).\n"
+                "2. Нажмите «Сканировать QR камерой» в приложении JARVIS.\n"
+                "3. При запросе брандмауэра Windows — разрешите доступ.\n"
+                "Нет общей сети? Нажмите «🌐 Через интернет»."
+            )
+
+    def use_local(self):
+        self._remote = None
+        if self._starting_tunnel:
+            return
+        self.tunnel_btn.setEnabled(True)
+        self.refresh()
+
+    def start_tunnel(self):
+        if self._starting_tunnel:
+            return
+        self._starting_tunnel = True
+        self.tunnel_btn.setEnabled(False)
+        self.info.setText("Создаю защищённый туннель Cloudflare…\nОбычно это занимает 10–30 секунд.")
+        threading.Thread(target=self._tunnel_worker, daemon=True).start()
+
+    def _tunnel_worker(self):
+        res = {"status": "error", "errors": {"tunnel": "неизвестная ошибка"}}
+        try:
+            mgr = self._ensure_manager()
+            try:
+                api_port = int(self.brain.config.mobile_api_port)
+            except Exception:
+                api_port = 8080
+            from core.tunnel import get_tunnel_manager
+            res = get_tunnel_manager(self.brain).start(ws_port=mgr.server_port, api_port=api_port)
+        except Exception as e:
+            res = {"status": "error", "errors": {"tunnel": str(e)}}
+        self.tunnel_ready.emit(res)
+
+    def _on_tunnel_ready(self, res):
+        self._starting_tunnel = False
+        self.tunnel_btn.setEnabled(True)
+        if isinstance(res, dict) and res.get("status") == "ok" and res.get("ws_url"):
+            self._remote = res
+            self.refresh()
+        else:
+            self._remote = None
+            errs = res.get("errors") if isinstance(res, dict) else None
+            msg = "; ".join(str(v) for v in (errs or {}).values()) or "не удалось получить URL"
+            self.info.setText(
+                "Не удалось создать интернет-туннель.\n"
+                f"{msg}\n"
+                "Проверьте интернет на ПК или используйте локальную сеть/Tailscale."
+            )
+            self.refresh_btn.setEnabled(True)
+
+    def _copy(self):
+        try:
+            QApplication.clipboard().setText(self._json)
+            self.copy_btn.setText("Скопировано ✓")
+        except Exception:
+            pass
