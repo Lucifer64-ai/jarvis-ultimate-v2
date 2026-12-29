@@ -663,16 +663,24 @@ def run_interface(brain=None):
     # Основное окно при запуске — чат с JARVIS; закрытие сворачивает его
     # в системный трей, а голосовой режим продолжает работать.
     try:
+        from core.paths import log_stage
+    except Exception:
+        def log_stage(_msg):  # type: ignore
+            pass
+    try:
         from ui.chat_window import ChatWindow
         window = ChatWindow(brain)
         try:
-            window.enable_tray(app)
-        except Exception:
-            pass
+            tray_ok = window.enable_tray(app)
+            log_stage(f"tray enabled: {bool(tray_ok)}")
+        except Exception as e:
+            log_stage(f"tray init failed: {e!r}")
         window.show()
+        log_stage("chat window shown")
         return app.exec_()
-    except Exception:
+    except Exception as e:
         # Fallback: старое окно-панель
+        log_stage(f"chat window failed: {e!r}; fallback to dashboard")
         window = MainWindow(brain)
         window.show()
         return app.exec_()

@@ -83,3 +83,23 @@ def prepare_home(verbose: bool = True) -> Path:
     except Exception:
         pass
     return home
+
+
+def log_stage(message: str) -> None:
+    """Записать этап запуска в logs/startup.log (пользовательский каталог и рядом с exe)."""
+    import time
+    dirs = [app_home() / "logs"]
+    try:
+        import sys as _sys
+        if getattr(_sys, "frozen", False):
+            dirs.append(Path(_sys.executable).resolve().parent / "logs")
+    except Exception:
+        pass
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    for d in dirs:
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / "startup.log", "a", encoding="utf-8") as f:
+                f.write(f"[{stamp}] {message}\n")
+        except Exception:
+            pass

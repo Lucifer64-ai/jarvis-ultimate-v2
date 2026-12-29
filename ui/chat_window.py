@@ -322,6 +322,11 @@ class ChatWindow(QWidget):
         if self._tray_active and not self._allow_close:
             event.ignore()
             self.hide()
+            try:
+                from core.paths import log_stage
+                log_stage("chat window hidden to tray; voice mode continues")
+            except Exception:
+                pass
             if not self._tray_notified and self.tray is not None:
                 self._tray_notified = True
                 try:

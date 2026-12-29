@@ -123,6 +123,7 @@ jobs:
 
           $env:JARVIS_AUTO_UPDATE = "0"
           $env:JARVIS_HOME = $homeDir
+          $env:QT_QPA_PLATFORM = "offscreen"
           $p = Start-Process -FilePath $exe -PassThru
           $startupLog = Join-Path $exeLogs "startup.log"
           $reached = $false
@@ -130,7 +131,7 @@ jobs:
           while ((Get-Date) -lt $deadline) {
             $txt = ""
             if (Test-Path $startupLog) { $txt = (Get-Content $startupLog -Raw -ErrorAction SilentlyContinue) }
-            if ($txt -and ($txt -match "starting GUI run_interface")) { $reached = $true; break }
+            if ($txt -and ($txt -match "chat window shown")) { $reached = $true; break }
             if ($p.HasExited) { break }
             Start-Sleep -Seconds 2
           }
