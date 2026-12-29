@@ -1,0 +1,46 @@
+name: Publish Installer Release
+
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-installer.yml'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID with JARVIS-Installer artifact'
+        required: false
+        default: '52566398690'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installer artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: JARVIS-Installer-546
+          run-id: ${{ inputs.run_id || '52566398690' }}
+          github-token: ${{ github.token }}
+          path: /tmp/jarvis_installer
+
+      - name: Show files
+        run: ls -la /tmp/jarvis_installer
+
+      - name: Create GitHub Release with direct installer files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v2.0.0-546"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" \
+            /tmp/jarvis_installer/JARVIS_Ultimate_Setup_2.0.0.exe \
+            /tmp/jarvis_installer/JARVIS_Ultimate_Setup_2.0.0-1.bin \
+            /tmp/jarvis_installer/JARVIS_Ultimate_Setup_2.0.0-2.bin \
+            /tmp/jarvis_installer/JARVIS_Ultimate_Setup_2.0.0-3.bin \
+            --title "JARVIS Ultimate 2.0.0 (build 546)" \
+            --notes "Windows-установщик JARVIS Ultimate (офлайн, всё внутри). Скачайте ВСЕ 4 файла (exe и три .bin) в одну папку и запустите JARVIS_Ultimate_Setup_2.0.0.exe — архив не нужен. Установка без прав администратора в %LOCALAPPDATA%\\Programs\\JARVIS Ultimate. В сборке: локальная LLM Qwen2.5-7B, нейроголос Silero TTS, офлайн-распознавание Vosk, чат с треем, QR-подключение Android."
+          gh release view "$TAG" --json assets --jq '.assets[] | [.name, .size] | @tsv'

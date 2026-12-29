@@ -240,23 +240,6 @@ jobs:
           }
         shell: pwsh
 
-      - name: Create JARVIS_internal.zip for release
-        run: |
-          python build.py --only-installer --create-internal-zip
-        shell: pwsh
-
-      - name: Verify internal zip
-        run: |
-          $zip = "installer\output\JARVIS_internal.zip"
-          if (Test-Path $zip) {
-            $size = (Get-Item $zip).Length / 1MB
-            Write-Host "✅ Internal zip: $($zip) ($([math]::Round($size, 1)) MB)"
-          } else {
-            Write-Error "❌ Internal zip not found"
-            exit 1
-          }
-        shell: pwsh
-
       - name: Upload EXE bundle artifact
         uses: actions/upload-artifact@v7
         with:
@@ -265,13 +248,35 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload installer artifact
+      - name: Upload installer setup exe
         uses: actions/upload-artifact@v7
         with:
-          name: JARVIS-Installer-${{ github.run_number }}
-          path: |
-            installer/output/*.exe
-            installer/output/*.bin
+          name: JARVIS-Setup-${{ github.run_number }}
+          path: installer/output/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload installer slice 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: JARVIS-Installer-${{ github.run_number }}-part1
+          path: installer/output/*-1.bin
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload installer slice 2
+        uses: actions/upload-artifact@v7
+        with:
+          name: JARVIS-Installer-${{ github.run_number }}-part2
+          path: installer/output/*-2.bin
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload installer slice 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: JARVIS-Installer-${{ github.run_number }}-part3
+          path: installer/output/*-3.bin
           if-no-files-found: error
           retention-days: 30
 
@@ -285,15 +290,14 @@ jobs:
             ## JARVIS Ultimate ${{ github.ref_name }}
 
             ### 📦 Downloads
-            - **JARVIS.exe** — Portable executable (in JARVIS-EXE artifact)
-            - **JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe** (+ `-1.bin`, `-2.bin`, …) — Windows installer (offline, все компоненты внутри; ИМХО: из-за лимита Inno Setup 4 ГБ данные лежат в .bin-слайсах — скачайте exe и ВСЕ .bin в одну папку и запустите exe)
-            - **JARVIS_internal.zip** — Дополнительный архив компонентов
-
+            - **JARVIS.exe** — Portable executable (в артефакте JARVIS-EXE)
+            - **JARVIS_Ultimate_Setup_2.0.0.exe** + **`-1.bin`, `-2.bin`, `-3.bin`** — Windows installer (офлайн, все компоненты внутри)
+            
             ### 🔧 Installation
-            1. Run `JARVIS_Ultimate_Setup_${{ github.ref_name }}.exe` (requires Administrator)
-            2. Скачайте из артефакта JARVIS-Installer-`*.exe` и все `*-1.bin`, `*-2.bin`, … в одну папку и запустите exe — всё ставится офлайн
-            3. Configure `.env` in installation folder with your API keys
-            4. Launch from Start Menu or Desktop shortcut
+            1. Скачайте ВСЕ 4 файла установщика (exe и три .bin) в одну папку — напрямую, без архивов
+            2. Запустите `JARVIS_Ultimate_Setup_2.0.0.exe`
+            3. Права администратора не нужны — установка в `%LOCALAPPDATA%\Programs\JARVIS Ultimate`
+            4. Запустите JARVIS из меню Пуск или с рабочего стола
 
             ### 🎯 Features
             - Full system control (volume, brightness, processes, power, network)
@@ -313,6 +317,5 @@ jobs:
           files: |
             installer/output/*.exe
             installer/output/*.bin
-            installer/output/JARVIS_internal.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
