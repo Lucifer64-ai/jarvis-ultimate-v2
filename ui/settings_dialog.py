@@ -1,0 +1,549 @@
+"""Окно настроек JARVIS: голос/микрофон, ИИ, подключение/безопасность, система."""
+
+import os
+import subprocess
+import sys
+import threading
+
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+)
+
+
+class SettingsDialog(QDialog):
+    """Настройки JARVIS в одном окне (сохраняет в config.json и применяет на лету)."""
+
+    mic_test_result = pyqtSignal(bool, str)
+
+    def __init__(self, brain, parent=None):
+        super().__init__(parent)
+        self.brain = brain
+        self.setWindowTitle("JARVIS — Настройки")
+        self.resize(680, 580)
+        self.setStyleSheet("""
+            QDialog { background-color: #06101c; color: #e6f4ff; }
+            QLabel { color: #e6f4ff; }
+            QTabWidget::pane { border: 1px solid #0e4d6e; border-radius: 6px; }
+            QTabBar::tab { background: #0a1a2b; color: #bfe9ff; padding: 8px 14px; }
+            QTabBar::tab:selected { background: #0b5d86; color: #ffffff; }
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+                background-color: #0a1a2b; color: #e6f4ff;
+                border: 1px solid #0e4d6e; border-radius: 4px; padding: 4px;
+            }
+            QCheckBox { color: #bfe9ff; }
+            QPushButton {
+                background-color: #0b73b5; color: #ffffff; border: none;
+                border-radius: 6px; padding: 7px 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #1192df; }
+            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+        """)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(10)
+
+        tabs = QTabWidget()
+        root.addWidget(tabs, stretch=1)
+
+        # ---------------- Голос и микрофон ----------------
+        voice_tab = QWidget()
+        vf = QFormLayout(voice_tab)
+        vf.setSpacing(8)
+
+        self.tts_engine = QComboBox()
+        self.tts_engine.addItem("Silero — нейроголос (рекомендуется)", "silero")
+        self.tts_engine.addItem("Piper — быстрый офлайн", "piper")
+        cur_engine = str(self._cfg("tts.primary_engine", "silero") or "silero").lower()
+        self.tts_engine.setCurrentIndex(0 if cur_engine != "piper" else 1)
+        vf.addRow("Движок TTS:", self.tts_engine)
+
+        self.silero_speaker = QComboBox()
+        try:
+            from voice.silero_tts import SPEAKERS
+            cur_spk = str(self._cfg("tts.silero.speaker", "aidar") or "aidar")
+            for sid, title in SPEAKERS.items():
+                self.silero_speaker.addItem(title, sid)
+                if sid == cur_spk:
+                    self.silero_speaker.setCurrentIndex(self.silero_speaker.count() - 1)
+        except Exception:
+            pass
+        vf.addRow("Голос Silero:", self.silero_speaker)
+
+        self.piper_voice = QComboBox()
+        self.piper_voice.addItem("(авто)", "")
+        try:
+            sp = getattr(self.brain, "voice_speaker", None)
+            piper_files = sp.available_voices() if sp is not None and hasattr(sp, "available_voices") else []
+            cur_piper = str(self._cfg("tts.piper.model_path", "") or "")
+            for f in piper_files:
+                self.piper_voice.addItem(f.name, f.name)
+                if cur_piper.endswith(f.name):
+                    self.piper_voice.setCurrentIndex(self.piper_voice.count() - 1)
+        except Exception:
+            pass
+        vf.addRow("Голос Piper:", self.piper_voice)
+
+        self.wake_word = QLineEdit(str(self._cfg("voice.wake_word", "джарвис") or "джарвис"))
+        vf.addRow("Слово-активация:", self.wake_word)
+
+        self.mic_combo = QComboBox()
+        self.mic_combo.addItem("По умолчанию (системный)", "default")
+        vr = getattr(self.brain, "voice_recognizer", None)
+        cur_mic = self._cfg("voice.microphone_index", "default")
+        try:
+            if vr is not None and hasattr(vr, "list_microphones"):
+                for idx, name in vr.list_microphones():
+                    self.mic_combo.addItem(f"{idx}: {name}", str(idx))
+                    if str(cur_mic) == str(idx):
+                        self.mic_combo.setCurrentIndex(self.mic_combo.count() - 1)
+        except Exception:
+            pass
+        vf.addRow("Микрофон:", self.mic_combo)
+
+        mic_row = QHBoxLayout()
+        self.mic_test_btn = QPushButton("🎤 Проверить микрофон (4 сек)")
+        self.mic_test_btn.clicked.connect(self._test_microphone)
+        self.voice_test_btn = QPushButton("🔊 Прослушать голос")
+        self.voice_test_btn.clicked.connect(self._preview_voice)
+        mic_row.addWidget(self.mic_test_btn)
+        mic_row.addWidget(self.voice_test_btn)
+        vf.addRow("", mic_row)
+
+        self.mic_status = QLabel("")
+        self.mic_status.setWordWrap(True)
+        self.mic_status.setStyleSheet("color:#9fdcff; font-size:12px;")
+        vf.addRow("", self.mic_status)
+        self.mic_test_result.connect(self._on_mic_result)
+
+        tabs.addTab(voice_tab, "Голос и микрофон")
+
+        # ---------------- ИИ ----------------
+        ai_tab = QWidget()
+        af = QFormLayout(ai_tab)
+        af.setSpacing(8)
+
+        self.model_path = QLineEdit(str(self._cfg("ai.llama_cpp.model_path", "") or ""))
+        af.addRow("Путь к GGUF-модели:", self.model_path)
+
+        self.cpu_only = QCheckBox("Только CPU (видеокарта остаётся свободной)")
+        self.cpu_only.setChecked(bool(self._cfg("ai.llama_cpp.cpu_only", True)))
+        af.addRow("", self.cpu_only)
+
+        self.lazy_load = QCheckBox("Ленивая загрузка (загружать модель при первом запросе)")
+        self.lazy_load.setChecked(bool(self._cfg("ai.llama_cpp.lazy_load", True)))
+        af.addRow("", self.lazy_load)
+
+        self.n_ctx = QSpinBox()
+        self.n_ctx.setRange(512, 32768)
+        self.n_ctx.setSingleStep(512)
+        try:
+            self.n_ctx.setValue(int(self._cfg("ai.llama_cpp.n_ctx", 4096)))
+        except Exception:
+            self.n_ctx.setValue(4096)
+        af.addRow("Контекст (n_ctx):", self.n_ctx)
+
+        self.n_threads = QLineEdit(str(self._cfg("ai.llama_cpp.n_threads", "auto")))
+        self.n_threads.setPlaceholderText("auto или число потоков")
+        af.addRow("Потоки CPU:", self.n_threads)
+
+        self.max_tokens = QSpinBox()
+        self.max_tokens.setRange(32, 4096)
+        self.max_tokens.setSingleStep(32)
+        try:
+            self.max_tokens.setValue(int(self._cfg("ai.llama_cpp.max_tokens", 512)))
+        except Exception:
+            self.max_tokens.setValue(512)
+        af.addRow("Максимум токенов ответа:", self.max_tokens)
+
+        self.temperature = QDoubleSpinBox()
+        self.temperature.setRange(0.0, 2.0)
+        self.temperature.setSingleStep(0.05)
+        try:
+            self.temperature.setValue(float(self._cfg("ai.llama_cpp.temperature", 0.7)))
+        except Exception:
+            self.temperature.setValue(0.7)
+        af.addRow("Температура:", self.temperature)
+
+        ai_hint = QLabel(
+            "Локальная LLM работает офлайн через llama.cpp. Изменения модели/контекста "
+            "применятся при следующем запуске JARVIS (или после выгрузки модели)."
+        )
+        ai_hint.setWordWrap(True)
+        ai_hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        af.addRow("", ai_hint)
+        tabs.addTab(ai_tab, "ИИ")
+
+        # ---------------- Подключение и безопасность ----------------
+        conn_tab = QWidget()
+        cf = QVBoxLayout(conn_tab)
+        cf.setSpacing(8)
+
+        self.require_approval = QCheckBox(
+            "Steam Guard: подтверждать на ПК подключение каждого нового устройства"
+        )
+        self.require_approval.setChecked(bool(self._cfg("mobile.require_approval", True)))
+        cf.addWidget(self.require_approval)
+
+        conn_note = QLabel(
+            "Доверенные устройства подключаются повторно без подтверждения. "
+            "Пароль/код подтверждения приходит на телефон и показывается на ПК."
+        )
+        conn_note.setWordWrap(True)
+        conn_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        cf.addWidget(conn_note)
+
+        row_conn = QHBoxLayout()
+        self.devices_btn = QPushButton("🛡 Безопасность / Устройства")
+        self.devices_btn.clicked.connect(self._open_devices)
+        self.qr_btn = QPushButton("📱 QR для телефона")
+        self.qr_btn.clicked.connect(self._open_qr)
+        row_conn.addWidget(self.devices_btn)
+        row_conn.addWidget(self.qr_btn)
+        cf.addLayout(row_conn)
+
+        self.tunnel_status = QLabel("")
+        self.tunnel_status.setWordWrap(True)
+        self.tunnel_status.setStyleSheet("color:#9fdcff; font-size:12px;")
+        cf.addWidget(self.tunnel_status)
+        self.tunnel_stop_btn = QPushButton("Остановить интернет-туннель")
+        self.tunnel_stop_btn.clicked.connect(self._stop_tunnel)
+        cf.addWidget(self.tunnel_stop_btn)
+
+        firewall_note = QLabel(
+            "Локальный Wi-Fi режим требует разрешения JARVIS в брандмауэре Windows "
+            "(частные сети) и портов 8765/8080. Для работы из любой сети используйте "
+            "«Через интернет» в окне QR либо Tailscale IP (100.x) в списке «Сеть»."
+        )
+        firewall_note.setWordWrap(True)
+        firewall_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        cf.addWidget(firewall_note)
+
+        self.fw_btn = QPushButton("🛡 Разрешить JARVIS в брандмауэре Windows (нужен UAC)")
+        self.fw_btn.clicked.connect(self._open_firewall)
+        if os.name != "nt":
+            self.fw_btn.setEnabled(False)
+        cf.addWidget(self.fw_btn)
+        cf.addStretch()
+        tabs.addTab(conn_tab, "Подключение")
+
+        # ---------------- Система ----------------
+        sys_tab = QWidget()
+        sf = QVBoxLayout(sys_tab)
+        sf.setSpacing(8)
+
+        self.autostart = QCheckBox("Запускать JARVIS при входе в Windows")
+        self.autostart.setChecked(self._get_autostart())
+        if os.name != "nt":
+            self.autostart.setEnabled(False)
+        sf.addWidget(self.autostart)
+
+        row_sys = QHBoxLayout()
+        self.logs_btn = QPushButton("📂 Открыть папку логов")
+        self.logs_btn.clicked.connect(self._open_logs)
+        self.cfg_btn = QPushButton("📄 Открыть config.json")
+        self.cfg_btn.clicked.connect(self._open_config)
+        row_sys.addWidget(self.logs_btn)
+        row_sys.addWidget(self.cfg_btn)
+        sf.addLayout(row_sys)
+
+        try:
+            from core.paths import app_home
+            self.paths_label = QLabel(f"Рабочий каталог: {app_home()}")
+        except Exception:
+            self.paths_label = QLabel("")
+        self.paths_label.setWordWrap(True)
+        self.paths_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        sf.addWidget(self.paths_label)
+        sf.addStretch()
+        tabs.addTab(sys_tab, "Система")
+
+        # ---------------- Кнопки ----------------
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        self.save_btn = QPushButton("Сохранить")
+        self.save_btn.clicked.connect(self._save)
+        self.close_btn = QPushButton("Закрыть")
+        self.close_btn.clicked.connect(self.close)
+        btn_row.addWidget(self.save_btn)
+        btn_row.addWidget(self.close_btn)
+        root.addLayout(btn_row)
+
+        self._refresh_tunnel_status()
+
+    # ------------------------------------------------------------------ helpers
+    def _cfg(self, key: str, default=None):
+        try:
+            return self.brain.config.get(key, default)
+        except Exception:
+            return default
+
+    def _get_autostart(self) -> bool:
+        if os.name != "nt":
+            return False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as key:
+                winreg.QueryValueEx(key, "JARVIS Ultimate")
+                return True
+        except Exception:
+            return False
+
+    def _set_autostart(self, enabled: bool):
+        if os.name != "nt":
+            return
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
+                if enabled:
+                    exe = sys.executable
+                    if str(exe).lower().endswith((".py", ".pyw")):
+                        cmd = f'"{exe}" "{sys.argv[0]}"'
+                    else:
+                        cmd = f'"{exe}"'
+                    winreg.SetValueEx(key, "JARVIS Ultimate", 0, winreg.REG_SZ, cmd)
+                else:
+                    try:
+                        winreg.DeleteValue(key, "JARVIS Ultimate")
+                    except FileNotFoundError:
+                        pass
+        except Exception:
+            pass
+
+    def _refresh_tunnel_status(self):
+        try:
+            from core.tunnel import get_tunnel_manager
+            st = get_tunnel_manager(self.brain).state()
+        except Exception:
+            st = {}
+        if st.get("running"):
+            self.tunnel_status.setText(
+                f"Туннель активен:\nWS: {st.get('ws_url')}\nAPI: {st.get('api_url')}"
+            )
+            self.tunnel_stop_btn.setEnabled(True)
+        else:
+            self.tunnel_status.setText("Интернет-туннель не запущен (запускается в окне QR → «Через интернет»)")
+            self.tunnel_stop_btn.setEnabled(False)
+
+    def _open_firewall(self):
+        """Добавить правила брандмауэра Windows для JARVIS (порты 8765/8080 и exe)."""
+        if os.name != "nt":
+            return
+        try:
+            exe = sys.executable
+            # Экранируем кавычки для PowerShell
+            exe_ps = str(exe).replace("'", "''")
+            ps = (
+                "$ErrorActionPreference='Stop'; "
+                "New-NetFirewallRule -DisplayName 'JARVIS Ultimate' -Direction Inbound "
+                "-Action Allow -Profile Private,Domain -Program '" + exe_ps + "' | Out-Null; "
+                "New-NetFirewallRule -DisplayName 'JARVIS Ultimate WS 8765' -Direction Inbound "
+                "-Action Allow -Profile Private,Domain -Protocol TCP -LocalPort 8765 | Out-Null; "
+                "New-NetFirewallRule -DisplayName 'JARVIS Ultimate API 8080' -Direction Inbound "
+                "-Action Allow -Profile Private,Domain -Protocol TCP -LocalPort 8080 | Out-Null; "
+                "Write-Output 'OK'"
+            )
+            cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                   f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',\"{ps}\""]
+            subprocess.run(cmd, timeout=60)
+            QMessageBox.information(
+                self, "Брандмауэр",
+                "Правила добавлены (если UAC был подтверждён).\n"
+                "Проверьте подключение по локальному IP."
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "Брандмауэр", f"Не удалось добавить правило: {e}")
+
+    def _stop_tunnel(self):
+        try:
+            from core.tunnel import stop_all_tunnels
+            stop_all_tunnels()
+        except Exception:
+            pass
+        self._refresh_tunnel_status()
+
+    def _test_microphone(self):
+        idx_val = self.mic_combo.currentData()
+        try:
+            idx = None if idx_val in (None, "", "default") else int(idx_val)
+        except Exception:
+            idx = None
+        self.mic_test_btn.setEnabled(False)
+        self.mic_status.setText("Слушаю 4 секунды — скажите: «Джарвис, проверка связи»…")
+        threading.Thread(target=self._mic_worker, args=(idx,), daemon=True).start()
+
+    def _mic_worker(self, idx):
+        try:
+            import speech_recognition as sr
+            mic = sr.Microphone(device_index=idx)
+            rec = sr.Recognizer()
+            with mic as source:
+                rec.adjust_for_ambient_noise(source, duration=0.4)
+                try:
+                    audio = rec.listen(source, timeout=4.0, phrase_time_limit=5.0)
+                except sr.WaitTimeoutError:
+                    self.mic_test_result.emit(False, "Тишина: микрофон не услышал голос (проверьте устройство и разрешение)")
+                    return
+            raw = audio.get_raw_data(convert_rate=16000, convert_width=2)
+            try:
+                import audioop
+                peak = audioop.max(raw, 2)
+            except Exception:
+                peak = 1
+            if peak < 80:
+                self.mic_test_result.emit(False, f"Очень тихий сигнал (уровень {peak}) — микрофон молчит или не тот выбран")
+                return
+            text = ""
+            vr = getattr(self.brain, "voice_recognizer", None)
+            if vr is not None and getattr(vr, "vosk_model", None) is not None:
+                try:
+                    text = vr._recognize_vosk(audio) or ""
+                except Exception:
+                    text = ""
+            if text:
+                self.mic_test_result.emit(True, f"Услышано: «{text}» (уровень {peak})")
+            else:
+                self.mic_test_result.emit(True, f"Звук есть (уровень {peak}), но речь не распознана — говорите ближе/чётче")
+        except Exception as e:
+            self.mic_test_result.emit(False, f"Ошибка микрофона: {e}")
+
+    def _on_mic_result(self, ok: bool, message: str):
+        self.mic_test_btn.setEnabled(True)
+        self.mic_status.setText(message)
+
+    def _preview_voice(self):
+        try:
+            self._apply_voice_choice()
+            sp = getattr(self.brain, "voice_speaker", None)
+            if sp is not None:
+                sp.speak("Слушаю, Сэр. Настройки голоса применены.")
+        except Exception as e:
+            self.mic_status.setText(f"Не удалось переключить голос: {e}")
+
+    def _apply_voice_choice(self):
+        sp = getattr(self.brain, "voice_speaker", None)
+        if sp is None:
+            return
+        engine = self.tts_engine.currentData()
+        if engine == "silero":
+            spk = self.silero_speaker.currentData() or "aidar"
+            res = sp.set_voice(f"silero:{spk}")
+        else:
+            name = self.piper_voice.currentData()
+            if name:
+                res = sp.set_voice(f"piper:{name}")
+            else:
+                try:
+                    self.brain.config.set("tts.primary_engine", "piper")
+                    self.brain.config.save()
+                except Exception:
+                    pass
+                res = {"status": "ok"}
+        if isinstance(res, dict) and res.get("status") == "error":
+            raise RuntimeError(res.get("message", "ошибка"))
+
+    def _open_devices(self):
+        try:
+            from ui.devices_dialog import DevicesDialog
+            dlg = DevicesDialog(self.brain, self)
+            dlg.exec_()
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", str(e))
+
+    def _open_qr(self):
+        try:
+            from ui.qr_dialog import QRDialog
+            if getattr(self, "_qr_dialog", None) is not None:
+                self._qr_dialog.refresh()
+                self._qr_dialog.show()
+                self._qr_dialog.raise_()
+                return
+            self._qr_dialog = QRDialog(self.brain, self)
+            self._qr_dialog.show()
+            self._qr_dialog.raise_()
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", str(e))
+
+    def _open_logs(self):
+        try:
+            from core.paths import app_home
+            p = app_home() / "logs"
+            p.mkdir(parents=True, exist_ok=True)
+            self._open_path(p)
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", str(e))
+
+    def _open_config(self):
+        try:
+            from core.paths import _resolve_config_path
+            self._open_path(_resolve_config_path("config.json"))
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", str(e))
+
+    @staticmethod
+    def _open_path(path):
+        if os.name == "nt":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+
+    def _save(self):
+        cfg = self.brain.config
+        try:
+            # Голос
+            try:
+                self._apply_voice_choice()
+            except Exception as e:
+                QMessageBox.warning(self, "Голос", f"Не удалось применить голос: {e}")
+            cfg.set("voice.wake_word", self.wake_word.text().strip() or "джарвис")
+
+            # Микрофон
+            mic_val = self.mic_combo.currentData()
+            vr = getattr(self.brain, "voice_recognizer", None)
+            if vr is not None and hasattr(vr, "set_microphone"):
+                vr.set_microphone(None if mic_val in (None, "", "default") else int(mic_val))
+
+            # ИИ
+            cfg.set("ai.llama_cpp.model_path", self.model_path.text().strip())
+            cfg.set("ai.llama_cpp.cpu_only", bool(self.cpu_only.isChecked()))
+            cfg.set("ai.llama_cpp.lazy_load", bool(self.lazy_load.isChecked()))
+            cfg.set("ai.llama_cpp.n_ctx", int(self.n_ctx.value()))
+            th = self.n_threads.text().strip() or "auto"
+            cfg.set("ai.llama_cpp.n_threads", th if th.lower() == "auto" else int(th))
+            cfg.set("ai.llama_cpp.max_tokens", int(self.max_tokens.value()))
+            cfg.set("ai.llama_cpp.temperature", float(self.temperature.value()))
+
+            # Подключение/безопасность
+            cfg.set("mobile.require_approval", bool(self.require_approval.isChecked()))
+
+            cfg.save()
+
+            # Обновить работающий LLM-роутер (без перезагрузки модели)
+            try:
+                lc = getattr(getattr(self.brain, "llm_router", None), "llama_cpp", None)
+                if lc is not None:
+                    lc.model_path = self.model_path.text().strip()
+                    lc.cpu_only = bool(self.cpu_only.isChecked())
+                    lc.lazy_load = bool(self.lazy_load.isChecked())
+                    lc.n_ctx = int(self.n_ctx.value())
+                    lc.max_tokens = int(self.max_tokens.value())
+                    lc.temperature = float(self.temperature.value())
+                    if th.lower() != "auto":
+                        try:
+                            lc.n_threads = int(th)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            self._set_autostart(bool(self.autostart.isChecked()))
+            self._refresh_tunnel_status()
+            QMessageBox.information(self, "Настройки", "Настройки сохранены.")
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка сохранения", str(e))

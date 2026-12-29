@@ -15,7 +15,8 @@ from ui.jarvis_hologram import JarvisHologramWidget
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QTextEdit, QLineEdit, QFrame, QGraphicsDropShadowEffect
+    QLabel, QPushButton, QTextEdit, QLineEdit, QFrame, QGraphicsDropShadowEffect,
+    QMessageBox
 )
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve, QRect, QPoint
 from PyQt5.QtGui import (
@@ -372,6 +373,8 @@ class VoiceWaveWidget(QWidget):
 class MainWindow(QMainWindow):
     """Главное окно интерфейса JARVIS с живыми анимациями."""
 
+    device_approval_requested = pyqtSignal(object)
+
     def __init__(self, brain=None):
         super().__init__()
         self.brain = brain
@@ -552,6 +555,12 @@ class MainWindow(QMainWindow):
         # Подключение к мозгу
         if self.brain:
             self._connect_brain()
+            self.device_approval_requested.connect(self._on_device_approval_requested)
+            try:
+                if getattr(self.brain, "_device_approval_handler", None) is None:
+                    self.brain.register_device_approval_handler(self._approval_handler)
+            except Exception:
+                pass
 
         # Приветственное сообщение
         QTimer.singleShot(500, lambda: self.command_panel.add_system_message("JARVIS интерфейс активирован"))
@@ -632,6 +641,59 @@ class MainWindow(QMainWindow):
         self.arc_reactor.set_voice_active(active)
         self.voice_ind.set_value("LISTENING" if active else "IDLE",
                                  "#00ff80" if active else "#00bfff")
+
+    def _approval_handler(self, device_name: str, code: str, info: str = "") -> bool:
+        req = {
+            "device_name": str(device_name or "Устройство"),
+            "code": str(code or ""),
+            "info": str(info or ""),
+            "event": threading.Event(),
+            "approved": False,
+        }
+        try:
+            self.device_approval_requested.emit(req)
+        except Exception:
+            return False
+        try:
+            req["event"].wait(120.0)
+        except Exception:
+            pass
+        return bool(req["approved"])
+
+    def _on_device_approval_requested(self, req) -> None:
+        try:
+            if self._hide_on_close:
+                self.showNormal()
+                self.show()
+                self.raise_()
+                self.activateWindow()
+        except Exception:
+            pass
+        approved = False
+        try:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("JARVIS — подтверждение подключения")
+            box.setText("Запрос на подключение нового устройства")
+            box.setInformativeText(
+                f"Устройство: {req.get('device_name')}\n"
+                f"Адрес: {req.get('info') or '—'}\n"
+                f"Код подтверждения: {req.get('code')}\n\n"
+                "Сверьте код с кодом в уведомлении на телефоне.\n"
+                "Разрешить этому устройству доступ к JARVIS?"
+            )
+            btn_yes = box.addButton("Разрешить", QMessageBox.AcceptRole)
+            btn_no = box.addButton("Отклонить", QMessageBox.RejectRole)
+            box.setDefaultButton(btn_no)
+            box.exec_()
+            approved = box.clickedButton() is btn_yes
+        except Exception:
+            approved = False
+        req["approved"] = approved
+        try:
+            req["event"].set()
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         # Если окно открыто из трея/чата — закрытие просто скрывает панель,

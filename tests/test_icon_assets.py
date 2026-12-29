@@ -40,8 +40,21 @@ class StaticIconAssetsTests(unittest.TestCase):
                 self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertEqual(struct.unpack_from(">II", data, 16), (size, size))
 
-        self.assertTrue((res / "mipmap-anydpi-v26/ic_launcher.xml").is_file())
-        self.assertTrue((res / "drawable/ic_launcher_foreground.xml").is_file())
+        adaptive = res / "mipmap-anydpi-v26/ic_launcher.xml"
+        self.assertTrue(adaptive.is_file())
+        self.assertIn("@mipmap/ic_launcher_foreground", adaptive.read_text(encoding="utf-8"))
+        for folder, fg_size in {
+            "mipmap-mdpi": 108,
+            "mipmap-hdpi": 162,
+            "mipmap-xhdpi": 216,
+            "mipmap-xxhdpi": 324,
+            "mipmap-xxxhdpi": 432,
+        }.items():
+            fg = res / folder / "ic_launcher_foreground.png"
+            self.assertTrue(fg.is_file(), f"{folder}/ic_launcher_foreground.png missing")
+            data = fg.read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack_from(">II", data, 16), (fg_size, fg_size))
 
     def test_icon_generators_are_removed(self):
         self.assertFalse((ROOT / "generate_app_icons.py").exists())

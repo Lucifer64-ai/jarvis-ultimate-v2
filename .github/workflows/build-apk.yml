@@ -13,6 +13,10 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
@@ -75,4 +79,4 @@ jobs:
       with:
         name: JARVIS-Mobile-APK
         path: mobile-app/android/app/build/outputs/apk/release/app-release.apk
-        retention-days: 30
+        retention-days: 14

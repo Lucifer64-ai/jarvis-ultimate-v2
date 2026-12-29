@@ -84,6 +84,16 @@ class ChatWindow(QWidget):
         title.setStyleSheet("color:#00e5ff; font-size:20px; font-weight:bold; letter-spacing:3px;")
         header.addWidget(title)
         header.addStretch()
+        self.settings_btn = QPushButton("⚙ Настройки")
+        self.settings_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #0b4a6b; color: #ffffff; border: none;
+                border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: bold;
+            }
+            QPushButton:hover { background-color: #0f6c96; }
+        """)
+        self.settings_btn.clicked.connect(self.show_settings_dialog)
+        header.addWidget(self.settings_btn)
         self.qr_btn = QPushButton("📱 Подключить телефон")
         self.qr_btn.setStyleSheet("""
             QPushButton {
@@ -286,6 +296,8 @@ class ChatWindow(QWidget):
             act_qr.triggered.connect(self.show_qr_dialog)
             act_sec = menu.addAction("Безопасность / Устройства")
             act_sec.triggered.connect(self.show_devices_dialog)
+            act_set = menu.addAction("Настройки")
+            act_set.triggered.connect(self.show_settings_dialog)
             menu.addSeparator()
             self.voice_action = menu.addAction("Слушать микрофон")
             self.voice_action.setCheckable(True)
@@ -381,6 +393,27 @@ class ChatWindow(QWidget):
             req["event"].set()
         except Exception:
             pass
+
+    def show_settings_dialog(self) -> None:
+        try:
+            if getattr(self, "_settings_dialog", None) is not None:
+                try:
+                    self._settings_dialog.show()
+                    self._settings_dialog.raise_()
+                    self._settings_dialog.activateWindow()
+                    return
+                except Exception:
+                    self._settings_dialog = None
+            from ui.settings_dialog import SettingsDialog
+            self._settings_dialog = SettingsDialog(self.brain, self)
+            self._settings_dialog.show()
+            self._settings_dialog.raise_()
+            self._settings_dialog.activateWindow()
+        except Exception as e:
+            try:
+                self.add_system(f"Не удалось открыть настройки: {e}")
+            except Exception:
+                pass
 
     def show_devices_dialog(self) -> None:
         try:

@@ -44,6 +44,26 @@ class QRConnectionManager:
             sock.close()
         except Exception:
             pass
+        # Tailscale IP (100.x), если установлен Tailscale
+        try:
+            import shutil as _sh
+            import subprocess as _sp
+            candidates = [_sh.which("tailscale"), _sh.which("tailscale.exe"),
+                          r"C:\Program Files\Tailscale\tailscale.exe"]
+            for exe in candidates:
+                if not exe:
+                    continue
+                try:
+                    r = _sp.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=3)
+                    for line in (r.stdout or "").splitlines():
+                        if line.strip():
+                            ips.append(line.strip())
+                    if r.stdout and r.stdout.strip():
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
 
         def _valid(ip: str) -> bool:
             try:

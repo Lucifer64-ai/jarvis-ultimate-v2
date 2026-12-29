@@ -8,6 +8,7 @@ import asyncio
 import json
 import secrets
 import ssl
+import time
 from datetime import datetime, timedelta
 from collections import deque
 from pathlib import Path
@@ -29,6 +30,7 @@ class JarvisWebSocketServer:
         self.connected_clients: Set = set()
         self.client_info: Dict = {}  # websocket -> {device_name, connected_at, authenticated}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._auth_failures: Dict[str, list] = {}
 
         # Сервер
         self.server = None
@@ -256,7 +258,18 @@ class JarvisWebSocketServer:
             }))
 
             # Слушаем сообщения
+            _connected_at = time.time()
             async for message in websocket:
+                if not self.client_info.get(websocket, {}).get("authenticated"):
+                    if time.time() - _connected_at > 60:
+                        try:
+                            await websocket.send(json.dumps({
+                                "type": "auth_error",
+                                "message": "Таймаут авторизации (60 сек)",
+                            }))
+                        except Exception:
+                            pass
+                        break
                 await self.process_message(websocket, message)
 
         except websockets.exceptions.ConnectionClosed:
@@ -277,6 +290,23 @@ class JarvisWebSocketServer:
 
             if msg_type == "auth":
                 # Авторизация: одноразовый QR-токен ИЛИ долгоживущий токен устройства
+                if not hasattr(self, "_auth_failures"):
+                    self._auth_failures = {}
+                _ip = str(self.client_info.get(websocket, {}).get("address", "unknown"))
+                _now = time.time()
+                _fails = [t for t in self._auth_failures.get(_ip, []) if _now - t < 300]
+                self._auth_failures[_ip] = _fails
+                if len(_fails) >= 8:
+                    self.logger.warning(f"Слишком много неудачных попыток авторизации с {_ip}")
+                    await websocket.send(json.dumps({
+                        "type": "auth_error",
+                        "message": "Слишком много попыток. Подождите 5 минут.",
+                    }))
+                    try:
+                        await websocket.close(code=4003, reason="too many auth failures")
+                    except Exception:
+                        pass
+                    return
                 token = data.get("token")
                 device = self.validate_device_token(token)
                 result = None
@@ -339,10 +369,19 @@ class JarvisWebSocketServer:
                         "device_name": self.client_info[websocket].get("device_name", "Mobile"),
                     }))
                 else:
+                    try:
+                        self._auth_failures.setdefault(_ip, []).append(time.time())
+                    except Exception:
+                        pass
                     await websocket.send(json.dumps({
                         "type": "auth_error",
                         "message": result.get("message", "Авторизация не удалась")
                     }))
+                    return
+                try:
+                    self._auth_failures.pop(_ip, None)
+                except Exception:
+                    pass
                 return
 
             if msg_type in ("command", "get_status", "get_logs", "clear_logs", "get_tasks"):
