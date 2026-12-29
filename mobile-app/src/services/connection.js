@@ -37,19 +37,22 @@ class ConnectionService {
     const ip = await AsyncStorage.getItem('server_ip');
     const port = await AsyncStorage.getItem('server_port');
     const tls = await AsyncStorage.getItem('server_tls');
+    const ws_url = await AsyncStorage.getItem('ws_url');
+    const api_url = await AsyncStorage.getItem('api_url');
     const token = (await AsyncStorage.getItem('device_token'))
       || (await AsyncStorage.getItem('auth_token'));
-    return { ip, port, tls: tls === 'true', token };
+    return { ip, port, tls: tls === 'true', token, ws_url: ws_url || '', api_url: api_url || '' };
   }
 
   async connect(override = {}) {
     const cfg = { ...(await this.getSettings()), ...override };
-    if (!cfg.ip || !cfg.port) {
-      throw new Error('Не настроено подключение: укажите IP и порт JARVIS');
+    const hasWsUrl = typeof cfg.ws_url === 'string' && /^wss?:\/\//.test(cfg.ws_url);
+    if (!hasWsUrl && (!cfg.ip || !cfg.port)) {
+      throw new Error('Не настроено подключение: отсканируйте QR-код JARVIS');
     }
     if (this.ws) this.ws.disconnect();
 
-    const url = `${cfg.tls ? 'wss' : 'ws'}://${cfg.ip}:${cfg.port}`;
+    const url = hasWsUrl ? cfg.ws_url : `${cfg.tls ? 'wss' : 'ws'}://${cfg.ip}:${cfg.port}`;
     this.ws = new WebSocketService(url, {
       token: cfg.token,
       onConnect: () => {
@@ -114,11 +117,16 @@ class ConnectionService {
 
   async getTasks(limit = 50) {
     const cfg = await this.getSettings();
-    if (!cfg.ip || !cfg.port) return [];
+    let base = '';
+    if (cfg.api_url) {
+      base = String(cfg.api_url).replace(/\/$/, '');
+    } else {
+      if (!cfg.ip || !cfg.port) return [];
+      const apiPort = (await AsyncStorage.getItem('api_port')) || '8080';
+      base = `http://${cfg.ip}:${apiPort}`;
+    }
     const token = cfg.token || '';
     // HTTP API /api/tasks (порт 8080) — если WS недоступен
-    const apiPort = await AsyncStorage.getItem('api_port') || '8080';
-    const base = `http://${cfg.ip}:${apiPort}`;
     try {
       const resp = await fetch(`${base}/api/tasks?limit=${limit}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},

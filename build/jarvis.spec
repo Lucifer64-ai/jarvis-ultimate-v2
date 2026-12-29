@@ -69,6 +69,7 @@ _add_data('../hardware', 'hardware')
 _add_data('../data', 'data')
 _add_data('../assets', 'assets')
 _add_data('../models', 'models')
+_add_data('../tools', 'tools')
 
 # Данные пакета piper-tts (espeak-ng-data) для оффлайн-синтеза речи
 try:
@@ -105,6 +106,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=_extra_hidden + [
+        'core.tunnel',
         # Core audio / TTS
         'pyttsx3',
         'speech_recognition',

@@ -21,11 +21,11 @@ export default function QRScannerScreen({ navigation }) {
       return;
     }
 
+    const hasWsUrl = typeof qrData.ws_url === 'string' && /^wss?:\/\//.test(qrData.ws_url);
+    const hasLocal = typeof qrData.server_ip === 'string' && !!qrData.server_ip && !!qrData.server_port;
     if (
       qrData.type !== 'jarvis_connection' ||
-      typeof qrData.server_ip !== 'string' ||
-      !qrData.server_ip ||
-      !qrData.server_port ||
+      (!hasLocal && !hasWsUrl) ||
       typeof qrData.auth_token !== 'string' ||
       !qrData.auth_token
     ) {
@@ -39,18 +39,28 @@ export default function QRScannerScreen({ navigation }) {
     }
 
     try {
+      const wsUrl = hasWsUrl ? qrData.ws_url : '';
+      const apiUrl = typeof qrData.api_url === 'string' ? qrData.api_url : '';
       await AsyncStorage.multiSet([
-        ['server_ip', qrData.server_ip],
-        ['server_port', String(qrData.server_port)],
+        ['server_ip', qrData.server_ip || ''],
+        ['server_port', String(qrData.server_port || '')],
         ['auth_token', qrData.auth_token],
         ['server_tls', qrData.tls === true ? 'true' : 'false'],
+        ['ws_url', wsUrl],
+        ['api_url', apiUrl],
       ]);
       try {
-        await connection.connect({ ip: qrData.server_ip, port: String(qrData.server_port) });
+        await connection.connect({
+          ip: qrData.server_ip || '',
+          port: String(qrData.server_port || ''),
+          ws_url: wsUrl,
+          api_url: apiUrl,
+        });
       } catch (e) { /* подключение попробует позже */ }
+      const where = hasWsUrl ? 'через интернет-туннель' : `${qrData.server_ip}:${qrData.server_port}`;
       Alert.alert(
         'Успешно!',
-        `Подключение сохранено: ${qrData.server_ip}:${qrData.server_port}`,
+        `Подключение сохранено: ${where}`,
         [{ text: 'OK', onPress: () => navigation.goBack() }]
       );
     } catch (error) {

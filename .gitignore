@@ -53,3 +53,7 @@ mobile-app/node_modules/
 mobile-app/.expo/
 mobile-app/dist/
 models/llm/*.gguf
+
+# Бинарь cloudflared скачивается в CI
+tools/cloudflared.exe
+tools/cloudflared

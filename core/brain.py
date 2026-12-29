@@ -1854,6 +1854,13 @@ class JarvisBrain:
         if self.voice_recognizer:
             self.voice_recognizer.stop_listening()
 
+        # Остановка интернет-туннеля удалённого доступа (cloudflared)
+        try:
+            from core.tunnel import stop_all_tunnels
+            stop_all_tunnels()
+        except Exception:
+            pass
+
         if self.toast_notifications:
             self.toast_notifications.show_toast("JARVIS", "Система остановлена")
 

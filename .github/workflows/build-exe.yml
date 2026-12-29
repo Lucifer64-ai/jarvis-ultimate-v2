@@ -81,6 +81,15 @@ jobs:
           python -c "import json,os; p='config.json'; c=json.load(open(p,encoding='utf-8')); c['ai']['llama_cpp']['model_path']='models/llm/'+os.environ['JARVIS_LLM_MODEL']+'-instruct-q4_k_m.gguf'; json.dump(c, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
           Get-ChildItem models\llm | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
 
+      - name: Download cloudflared (remote access tunnel)
+        run: |
+          New-Item -ItemType Directory -Force -Path tools | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile "tools\cloudflared.exe"
+          if (-not (Test-Path "tools\cloudflared.exe")) { Write-Error "cloudflared download failed"; exit 1 }
+          $size = (Get-Item "tools\cloudflared.exe").Length / 1MB
+          Write-Host "✅ cloudflared: $([math]::Round($size, 1)) MB"
+        shell: pwsh
+
       - name: Build EXE with PyInstaller
         run: |
           pyinstaller build/jarvis.spec --clean --noconfirm
@@ -106,6 +115,10 @@ jobs:
           if (-not $found) {
             Write-Error "❌ Executable not found in expected locations"
             Get-ChildItem dist, build\dist -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          if (-not (Test-Path "dist\JARVIS\_internal\tools\cloudflared.exe")) {
+            Write-Error "❌ cloudflared.exe не попал в сборку (нужен для удалённого доступа)"
             exit 1
           }
         shell: pwsh
