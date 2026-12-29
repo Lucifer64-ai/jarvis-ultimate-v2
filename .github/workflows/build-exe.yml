@@ -107,40 +107,46 @@ jobs:
           $exe = "dist\JARVIS\JARVIS.exe"
           if (-not (Test-Path $exe)) { $exe = "build\dist\JARVIS\JARVIS.exe" }
           $exeDir = Split-Path $exe -Parent
-          $startupLog = Join-Path $exeDir "logs\startup.log"
-          $crashLog = Join-Path $env:LOCALAPPDATA "JARVIS Ultimate\logs\crash.log"
-          $jarvisLog = Join-Path $env:LOCALAPPDATA "JARVIS Ultimate\logs\jarvis.log"
-          if (Test-Path $startupLog) { Remove-Item $startupLog -Force -ErrorAction SilentlyContinue }
-          if (Test-Path $crashLog) { Remove-Item $crashLog -Force -ErrorAction SilentlyContinue }
+          $exeLogs = Join-Path $exeDir "logs"
+          $homeDir = Join-Path $env:RUNNER_TEMP "jarvis_smoke_home"
+          $homeLogs = Join-Path $homeDir "logs"
+          Remove-Item $exeLogs -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item $homeDir -Recurse -Force -ErrorAction SilentlyContinue
 
-          # Хелпер: проверить, что в exe реально встроен PYZ и скрипты
-          python -c "from PyInstaller.archive.readers import CArchiveReader; r=CArchiveReader(r'$exe'); names=set(r.toc); assert 'main' in names or any(n.endswith('main') for n in names), f'no script in PKG: {sorted(names)[:10]}'; print('PKG entries:', len(names), 'PYZ:', [n for n in names if 'PYZ' in n.upper()])"
+          # Проверить, что в exe реально встроен PYZ и скрипты
+          python -c "from PyInstaller.archive.readers import CArchiveReader; r=CArchiveReader(r'$exe'); names=set(r.toc); assert any(n.endswith('main') for n in names), f'no script in PKG: {sorted(names)[:10]}'; print('PKG entries:', len(names), 'PYZ:', [n for n in names if 'PYZ' in n.upper()])"
 
           $env:JARVIS_AUTO_UPDATE = "0"
-          $env:JARVIS_HOME = Join-Path $env:RUNNER_TEMP "jarvis_smoke_home"
+          $env:JARVIS_HOME = $homeDir
           $p = Start-Process -FilePath $exe -PassThru
-          $deadline = (Get-Date).AddSeconds(60)
+          $startupLog = Join-Path $exeLogs "startup.log"
+          $reached = $false
+          $deadline = (Get-Date).AddSeconds(240)
           while ((Get-Date) -lt $deadline) {
-            if (Test-Path $startupLog) { break }
+            $txt = ""
+            if (Test-Path $startupLog) { $txt = (Get-Content $startupLog -Raw -ErrorAction SilentlyContinue) }
+            if ($txt -and ($txt -match "starting GUI run_interface")) { $reached = $true; break }
             if ($p.HasExited) { break }
             Start-Sleep -Seconds 2
           }
-          $ok = Test-Path $startupLog
-          if ($ok) {
-            Write-Host "✅ Smoke: startup.log создан"
-            Get-Content $startupLog -Tail 5
+          if ($reached) {
+            Write-Host "✅ Smoke: приложение дошло до запуска GUI"
           } else {
-            Write-Host "❌ Smoke: startup.log НЕ создан (exe не запустил Python-код)"
+            Write-Host "❌ Smoke: приложение НЕ дошло до запуска GUI"
             if ($p.HasExited) { Write-Host "ExitCode: $($p.ExitCode)" }
           }
-          foreach ($f in @($crashLog, $jarvisLog)) {
-            if (Test-Path $f) {
-              Write-Host "--- $f (последние 40 строк) ---"
-              Get-Content $f -Tail 40
+          foreach ($dir in @($exeLogs, $homeLogs)) {
+            if (Test-Path $dir) {
+              Get-ChildItem $dir -File -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-Host "--- $($_.FullName) ---"
+                Get-Content $_.FullName -Tail 60 -ErrorAction SilentlyContinue
+              }
+            } else {
+              Write-Host "--- (нет каталога логов: $dir) ---"
             }
           }
           Get-Process JARVIS -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { exit 1 }
+          if (-not $reached) { exit 1 }
         shell: pwsh
 
       - name: Verify installer package

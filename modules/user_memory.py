@@ -45,11 +45,8 @@ class UserMemory:
         # Векторная (семантическая) память
         self.vector_memory: Optional[VectorMemory] = None
         try:
+            # Ленивая инициализация: chromadb/эмбеддинги подключаются при первом обращении
             self.vector_memory = create_vector_memory(brain)
-            if self.vector_memory.is_available():
-                self.logger.info("Векторная память подключена к UserMemory")
-            else:
-                self.logger.info("Векторная память недоступна (зависимости не установлены)")
         except Exception as e:
             self.logger.warning(f"Не удалось инициализировать векторную память: {e}")
             self.vector_memory = None

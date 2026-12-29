@@ -96,9 +96,11 @@ class JarvisBrain:
             handler = logging.StreamHandler()
             handler.setFormatter(fmt)
             logger.addHandler(handler)
-        # В оконной сборке stderr не виден — дублируем лог в logs/jarvis.log
+        # В оконной сборке stderr не виден — дублируем лог в logs/jarvis.log:
+        # в пользовательский каталог и рядом с exe (чтобы логи было легко найти).
         try:
             import os
+            import sys
             from pathlib import Path as _Path
             base = os.environ.get("JARVIS_HOME")
             if not base:
@@ -107,13 +109,22 @@ class JarvisBrain:
                     if os.name == "nt"
                     else str(_Path.home() / ".local" / "share" / "jarvis-ultimate")
                 )
-            logs_dir = _Path(base) / "logs"
-            logs_dir.mkdir(parents=True, exist_ok=True)
-            log_file = str(logs_dir / "jarvis.log")
-            if not any(getattr(h, "baseFilename", None) == log_file for h in logger.handlers):
-                fh = logging.FileHandler(log_file, encoding="utf-8")
-                fh.setFormatter(fmt)
-                logger.addHandler(fh)
+            log_dirs = [_Path(base) / "logs"]
+            if getattr(sys, "frozen", False):
+                try:
+                    log_dirs.append(_Path(sys.executable).resolve().parent / "logs")
+                except Exception:
+                    pass
+            for logs_dir in log_dirs:
+                try:
+                    logs_dir.mkdir(parents=True, exist_ok=True)
+                    log_file = str(logs_dir / "jarvis.log")
+                    if not any(getattr(h, "baseFilename", None) == log_file for h in logger.handlers):
+                        fh = logging.FileHandler(log_file, encoding="utf-8")
+                        fh.setFormatter(fmt)
+                        logger.addHandler(fh)
+                except Exception:
+                    pass
         except Exception:
             pass
         return logger

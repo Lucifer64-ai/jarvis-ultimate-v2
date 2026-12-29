@@ -29,27 +29,62 @@ class RAGSystem:
             "embedding_model",
             "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
         )
+        self.enabled = bool(self.config.get("enabled", True))
 
         self._client = None
         self._collection = None
         self._embedder = None
         self._available = False
+        self._init_attempted = False
+        self._init_error = None
+        # Инициализация ленивая: chromadb/sentence-transformers тяжелые и
+        # не должны грузиться/пытаться скачать модель при создании агентов.
+
+    def _ensure_initialized(self):
+        if self._init_attempted:
+            return
+        self._init_attempted = True
+        if not self.enabled:
+            return
         self._init()
 
+    @staticmethod
+    def _load_embedder(model_name: str):
+        """Загрузить SentenceTransformer только из локального кэша (без сети)."""
+        import inspect
+        import os
+        from sentence_transformers import SentenceTransformer
+        try:
+            params = inspect.signature(SentenceTransformer.__init__).parameters
+        except Exception:
+            params = {}
+        if "local_files_only" in params:
+            return SentenceTransformer(model_name, local_files_only=True)
+        old = os.environ.get("HF_HUB_OFFLINE")
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        try:
+            return SentenceTransformer(model_name)
+        finally:
+            if old is None:
+                os.environ.pop("HF_HUB_OFFLINE", None)
+            else:
+                os.environ["HF_HUB_OFFLINE"] = old
+
     def _init(self):
-        """Инициализация chromadb и embedding модели."""
+        """Инициализация chromadb и embedding модели (офлайн, с перехватом ошибок)."""
         try:
             import chromadb
             self._client = chromadb.PersistentClient(path=str(self.persist_dir))
-        except ImportError:
+        except Exception as e:
             self._client = None
+            self._init_error = f"chromadb: {e}"
             return
 
         try:
-            from sentence_transformers import SentenceTransformer
-            self._embedder = SentenceTransformer(self.embedding_model_name)
-        except ImportError:
+            self._embedder = self._load_embedder(self.embedding_model_name)
+        except Exception as e:
             self._embedder = None
+            self._init_error = f"sentence-transformers: {e}"
             return
 
         if self._client and self._embedder:
@@ -59,10 +94,12 @@ class RAGSystem:
                     metadata={"hnsw:space": "cosine"}
                 )
                 self._available = True
-            except Exception:
+            except Exception as e:
                 self._collection = None
+                self._init_error = f"collection: {e}"
 
     def is_available(self) -> bool:
+        self._ensure_initialized()
         return self._available and self._collection is not None
 
     def _embed(self, texts: List[str]):
@@ -151,6 +188,7 @@ class RAGSystem:
         return {
             "status": "ok",
             "available": self.is_available(),
+            "error": self._init_error,
             "persist_dir": str(self.persist_dir),
             "collection": self.collection_name,
             "embedding_model": self.embedding_model_name,

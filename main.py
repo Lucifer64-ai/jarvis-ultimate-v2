@@ -8,32 +8,60 @@ import threading
 import asyncio
 import os
 
+_FAULTHANDLER_FILE = None
+
+
+def _log_dirs():
+    """Каталоги логов: пользовательский и (в frozen-сборке) рядом с exe."""
+    dirs = []
+    base = os.environ.get("JARVIS_HOME")
+    if not base:
+        if os.name == "nt":
+            base = os.path.join(
+                os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                "JARVIS Ultimate",
+            )
+        else:
+            base = os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis-ultimate")
+    dirs.append(os.path.join(base, "logs"))
+    if getattr(sys, "frozen", False):
+        try:
+            dirs.append(os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "logs"))
+        except Exception:
+            pass
+    return dirs
+
+
+def _append_log(filename: str, text: str) -> None:
+    """Дописать строку в лог во всех каталогах логов (ошибки игнорируются)."""
+    for logs in _log_dirs():
+        try:
+            os.makedirs(logs, exist_ok=True)
+            with open(os.path.join(logs, filename), "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except Exception:
+            pass
+
+
+def _log_stage(message: str) -> None:
+    """Отметка этапа запуска в logs/startup.log (видна даже при падении)."""
+    try:
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        _append_log("startup.log", f"[{stamp}] {message}")
+    except Exception:
+        pass
+
 
 def _install_early_crash_handler():
     """Ранний обработчик ошибок: пишет traceback в logs/crash.log до любых импортов.
 
     В оконной сборке (console=False) stderr некуда выводить, поэтому любые
-    исключения на старте (в т.ч. при импортах) должны попадать в файл.
+    исключения и аварийные падения на старте должны попадать в файл.
     """
-    def _write(text: str) -> None:
-        try:
-            base = os.environ.get("JARVIS_HOME")
-            if not base:
-                if os.name == "nt":
-                    base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "JARVIS Ultimate")
-                else:
-                    base = os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis-ultimate")
-            logs = os.path.join(base, "logs")
-            os.makedirs(logs, exist_ok=True)
-            with open(os.path.join(logs, "crash.log"), "a", encoding="utf-8") as f:
-                f.write(text + "\n")
-        except Exception:
-            pass
-
     def _hook(exc_type, exc_value, exc_tb):
         import traceback
         tb = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-        _write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Необработанная ошибка:\n{tb}")
+        _append_log("crash.log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Необработанная ошибка:\n{tb}")
         try:
             sys.__excepthook__(exc_type, exc_value, exc_tb)
         except Exception:
@@ -41,27 +69,27 @@ def _install_early_crash_handler():
 
     sys.excepthook = _hook
 
-    # Дополнительно: аварийные падения на уровне Python (PyInstaller windowed)
+    # Аварийные падения на уровне native-кода (access violation, abort и т.п.)
     try:
         import faulthandler
-        faulthandler.enable()
+        global _FAULTHANDLER_FILE
+        for logs in _log_dirs():
+            try:
+                os.makedirs(logs, exist_ok=True)
+                fh = open(os.path.join(logs, "faulthandler.log"), "a", encoding="utf-8")
+                _FAULTHANDLER_FILE = fh
+                faulthandler.enable(file=fh, all_threads=True)
+                break
+            except Exception:
+                continue
     except Exception:
         pass
 
-    # След запуска в logs/startup.log (рядом с exe и в пользовательском каталоге),
-    # чтобы даже при падении на импортах было видно, что exe вообще запускался.
+    # След запуска в logs/startup.log (рядом с exe и в пользовательском каталоге)
     try:
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        targets = [_write]  # noqa: F841
         info = f"[{stamp}] start exe={sys.executable!r} argv={sys.argv!r} cwd={os.getcwd()!r}"
-        _write("--- startup --- " + info)
-        try:
-            exe_logs = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "logs")
-            os.makedirs(exe_logs, exist_ok=True)
-            with open(os.path.join(exe_logs, "startup.log"), "a", encoding="utf-8") as f:
-                f.write(info + "\n")
-        except Exception:
-            pass
+        _append_log("startup.log", info)
     except Exception:
         pass
 
@@ -88,32 +116,27 @@ try:
 except Exception:
     import traceback
     _tb = traceback.format_exc()
-    try:
-        _base = os.environ.get("JARVIS_HOME") or (
-            os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "JARVIS Ultimate")
-            if os.name == "nt" else os.path.join(os.path.expanduser("~"), ".local", "share", "jarvis-ultimate")
-        )
-        _logs = os.path.join(_base, "logs")
-        os.makedirs(_logs, exist_ok=True)
-        with open(os.path.join(_logs, "crash.log"), "a", encoding="utf-8") as _f:
-            _f.write("[import core.brain]\n" + _tb + "\n")
-    except Exception:
-        pass
+    _append_log("crash.log", "[import core.brain]\n" + _tb)
+    _log_stage("FATAL: import core.brain failed")
     raise
 
 try:
     from core.websocket_server import create_websocket_server
     _WEBSOCKET_AVAILABLE = True
-except ImportError:
+except Exception as _e:
     create_websocket_server = None
     _WEBSOCKET_AVAILABLE = False
+    _append_log("crash.log", f"[import core.websocket_server] {_e!r}")
 
 try:
     from core.qr_connection import create_qr_connection_manager
     _QR_AVAILABLE = True
-except ImportError:
+except Exception as _e:
     create_qr_connection_manager = None
     _QR_AVAILABLE = False
+    _append_log("crash.log", f"[import core.qr_connection] {_e!r}")
+
+_log_stage("module imports completed")
 
 
 def _openai_api_key(brain) -> str:
@@ -172,6 +195,7 @@ def enable_windows_autostart():
 
 def main():
     """Главная функция запуска JARVIS."""
+    _log_stage("main() entered")
     print("=" * 50)
     print("  JARVIS Ultimate v2.0.0")
     print("  AI Assistant with Learning Capabilities")
@@ -183,23 +207,22 @@ def main():
     try:
         from core.paths import prepare_home
         prepare_home(verbose=True)
+        _log_stage(f"prepare_home ok: cwd={os.getcwd()}")
     except Exception as e:
         print(f"⚠️ Не удалось подготовить рабочий каталог: {e}")
+        _log_stage(f"prepare_home failed: {e!r}")
 
     # Инициализация JARVIS
+    _log_stage("creating JarvisBrain...")
     try:
         brain = JarvisBrain()
+        _log_stage("JarvisBrain initialized")
     except Exception:
         import traceback
         tb = traceback.format_exc()
         print(f"\n❌ Критическая ошибка инициализации: {tb}")
-        try:
-            from core.paths import app_home
-            crash_log = app_home() / "logs" / "crash.log"
-            crash_log.parent.mkdir(parents=True, exist_ok=True)
-            crash_log.write_text(tb, encoding="utf-8")
-        except Exception:
-            pass
+        _append_log("crash.log", f"[JarvisBrain init]\n{tb}")
+        _log_stage("FATAL: JarvisBrain init failed")
         sys.exit(1)
 
     # Автообновление из GitHub (фоновая проверка)
@@ -407,19 +430,24 @@ def main():
             print(f"⚠️ System Control не инициализирован: {e}")
 
         # Запуск основного цикла
+        _log_stage("calling brain.start()")
         brain.start()
+        _log_stage("brain.start() done")
 
         # Запуск графического интерфейса JARVIS (живое окно с анимациями)
         if brain.gui_enabled and not _gui_available():
             print("⏭️ GUI недоступен (нет дисплея), запуск в консольном режиме")
         if brain.gui_enabled and _gui_available():
             try:
+                _log_stage("importing ui.main_window")
                 from ui.main_window import run_interface
                 # GUI запускается в основном потоке (Qt требует это)
                 print("\n🖥️ Запуск графического интерфейса JARVIS...")
+                _log_stage("starting GUI run_interface")
 
                 # Запускаем GUI (блокирует основной поток, как и должно быть для Qt)
                 run_interface(brain)
+                _log_stage("GUI run_interface returned")
 
             except ImportError as e:
                 print(f"⚠️ MainWindow недоступен: {e}")
@@ -448,7 +476,10 @@ def main():
             except Exception as e:
                 print(f"⚠️ Ошибка запуска GUI: {e}")
                 import traceback
+                tb = traceback.format_exc()
                 traceback.print_exc()
+                _append_log("crash.log", f"[GUI]\n{tb}")
+                _log_stage(f"FATAL: GUI error: {e!r}")
         else:
             print("\nJARVIS запущен в консольном режиме. Готов к работе.")
             print("Введите команду и нажмите Enter. Нажмите Ctrl+C для завершения.\n")
@@ -481,13 +512,8 @@ def main():
         tb = traceback.format_exc()
         traceback.print_exc()
         # В оконной сборке (console=False) stderr никуда не виден — пишем в лог
-        try:
-            from core.paths import app_home
-            crash_log = app_home() / "logs" / "crash.log"
-            crash_log.parent.mkdir(parents=True, exist_ok=True)
-            crash_log.write_text(tb, encoding="utf-8")
-        except Exception:
-            pass
+        _append_log("crash.log", f"[main]\n{tb}")
+        _log_stage(f"FATAL: {e!r}")
         try:
             brain.stop()
         except Exception:
