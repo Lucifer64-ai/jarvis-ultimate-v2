@@ -124,6 +124,7 @@ jobs:
           $env:JARVIS_AUTO_UPDATE = "0"
           $env:JARVIS_HOME = $homeDir
           $env:QT_QPA_PLATFORM = "offscreen"
+          $env:JARVIS_DIAG = "1"
           $p = Start-Process -FilePath $exe -PassThru
           $startupLog = Join-Path $exeLogs "startup.log"
           $reached = $false

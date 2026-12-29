@@ -128,6 +128,13 @@ class VoiceRecognizer:
             if model_path is not None:
                 self.vosk_model = Model(str(model_path))
                 self.logger.info(f"Vosk модель загружена из {model_path}")
+                # Для записи с микрофона используется SpeechRecognition (PyAudio)
+                try:
+                    import speech_recognition as sr
+                    self.recognizer = sr.Recognizer()
+                    self.microphone = sr.Microphone()
+                except Exception as _mic_err:
+                    self.logger.warning(f"Микрофон недоступен: {_mic_err}")
             else:
                 self.logger.warning(
                     "Vosk модель не найдена: " + self.vosk_model_path +
@@ -181,6 +188,9 @@ class VoiceRecognizer:
         """Цикл прослушивания микрофона."""
         try:
             import speech_recognition as sr
+            if not hasattr(self, "microphone") or self.microphone is None:
+                self.logger.warning("Микрофон не инициализирован — голосовое прослушивание недоступно")
+                return
 
             with self.microphone as source:
                 self.recognizer.adjust_for_ambient_noise(source, duration=0.5)

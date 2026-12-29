@@ -138,6 +138,16 @@ except Exception as _e:
 
 _log_stage("module imports completed")
 
+# Диагностика проблемных импортов в frozen-сборке (включается JARVIS_DIAG=1)
+if os.environ.get("JARVIS_DIAG"):
+    try:
+        from scipy._lib._ccallback import LowLevelCallable  # noqa: F401
+        _log_stage("diag: scipy._lib._ccallback ok")
+    except Exception:
+        import traceback as _tbmod
+        _append_log("crash.log", "diag scipy._lib._ccallback failed:\n" + _tbmod.format_exc())
+        _log_stage("diag: scipy._lib._ccallback failed")
+
 
 def _openai_api_key(brain) -> str:
     """Ключ OpenAI: .env (Config.openai_api_key) -> окружение -> config.json."""
