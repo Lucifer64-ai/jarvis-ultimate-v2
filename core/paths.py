@@ -84,9 +84,30 @@ def prepare_home(verbose: bool = True) -> Path:
             cfg = _json.loads(cfg_path.read_text(encoding="utf-8"))
             changed = False
             try:
-                piper = cfg.setdefault("tts", {}).setdefault("piper", {})
+                tts = cfg.setdefault("tts", {})
+                if tts.get("primary_engine") == "piper":
+                    tts["primary_engine"] = "silero"
+                    changed = True
+                if tts.get("fallback_engine") == "pyttsx3":
+                    tts["fallback_engine"] = "piper"
+                    changed = True
+                sil = tts.setdefault("silero", {})
+                defaults = {
+                    "enabled": True,
+                    "model_path": "models/tts/silero/v5_6_ru.pt",
+                    "speaker": "aidar",
+                    "sample_rate": 48000,
+                }
+                for k, v in defaults.items():
+                    if k not in sil:
+                        sil[k] = v
+                        changed = True
+                piper = tts.setdefault("piper", {})
                 if piper.get("length_scale") == 1.06:
                     piper["length_scale"] = 1.0
+                    changed = True
+                if piper.get("pitch") in (None, 0.86):
+                    piper["pitch"] = 1.0
                     changed = True
             except Exception:
                 pass

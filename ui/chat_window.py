@@ -358,28 +358,24 @@ class ChatWindow(QWidget):
             from PyQt5.QtWidgets import QAction, QActionGroup
             group = QActionGroup(self)
             group.setExclusive(True)
-            cur = speaker.current_voice_name() if hasattr(speaker, "current_voice_name") else ""
-            labels = {
-                "dmitri": "Дмитрий (рус.)",
-                "ruslan": "Руслан (рус.)",
-                "denis": "Денис (рус.)",
-                "irina": "Ирина (рус.)",
-                "natasha": "Наташа (рус.)",
-                "alan": "Alan (english)",
-            }
-            for f in speaker.available_voices():
-                label = f.name
-                low = f.name.lower()
-                for k, v in labels.items():
-                    if k in low:
-                        label = v
-                        break
-                act = QAction(label, self)
-                act.setCheckable(True)
-                act.setChecked(f.name == cur)
-                group.addAction(act)
-                act.triggered.connect(lambda _checked=False, _n=f.name: self._select_voice(_n))
-                self.voices_menu.addAction(act)
+            if hasattr(speaker, "voice_options"):
+                cur_id = speaker.current_voice_id() if hasattr(speaker, "current_voice_id") else ""
+                for opt in speaker.voice_options():
+                    act = QAction(opt.get("label", opt.get("id", "?")), self)
+                    act.setCheckable(True)
+                    act.setChecked(opt.get("id") == cur_id)
+                    group.addAction(act)
+                    act.triggered.connect(lambda _checked=False, _id=opt.get("id"): self._select_voice(_id))
+                    self.voices_menu.addAction(act)
+            else:
+                cur = speaker.current_voice_name() if hasattr(speaker, "current_voice_name") else ""
+                for f in speaker.available_voices():
+                    act = QAction(f.name, self)
+                    act.setCheckable(True)
+                    act.setChecked(f.name == cur)
+                    group.addAction(act)
+                    act.triggered.connect(lambda _checked=False, _n=f.name: self._select_voice(_n))
+                    self.voices_menu.addAction(act)
             self._voice_group = group
         except Exception:
             pass

@@ -1,6 +1,6 @@
 """
 Синтез речи JARVIS
-Бэкенды: Piper TTS (оффлайн, первичный) + pyttsx3 (fallback).
+Бэкенды: Silero TTS (нейроголос, оффлайн, первичный) + Piper TTS + pyttsx3 (fallback).
 """
 
 import queue
@@ -22,9 +22,9 @@ class VoiceSpeaker:
         self.brain = brain
         self.logger = brain.logger
 
-        tts_config = brain.config.get("tts", {})
-        self.primary_engine = tts_config.get("primary_engine", "piper")
-        self.fallback_engine = tts_config.get("fallback_engine", "pyttsx3")
+        tts_config = brain.config.get("tts", {}) or {}
+        self.primary_engine = tts_config.get("primary_engine", "silero")
+        self.fallback_engine = tts_config.get("fallback_engine", "piper")
 
         self.engine = None
         self.engine_name = None
@@ -85,18 +85,78 @@ class VoiceSpeaker:
         except Exception:
             return ""
 
+    def current_voice_id(self) -> str:
+        try:
+            if self.engine_name == "silero":
+                return f"silero:{getattr(self.engine, 'speaker', 'aidar')}"
+            if self.engine_name == "piper":
+                from pathlib import Path as _P
+                return f"piper:{_P(getattr(self.engine, 'model_path', '') or '').name}"
+        except Exception:
+            pass
+        return ""
+
+    def voice_options(self):
+        """Все доступные голоса: [{'id': 'silero:aidar', 'label': 'Айдар (Silero, нейро)'}, ...]."""
+        opts = []
+        # Silero (нейроголоса) — если модель есть
+        try:
+            from voice.silero_tts import SileroTTS, SPEAKERS, _resolve_path
+            cfg = ((self.brain.config.get("tts", {}) or {}).get("silero", {}) or {})
+            raw_model = cfg.get("model_path") or "models/tts/silero/v5_6_ru.pt"
+            resolved = _resolve_path(str(raw_model))
+            if resolved and __import__("pathlib").Path(resolved).is_file():
+                for sid, title in SPEAKERS.items():
+                    opts.append({"id": f"silero:{sid}", "label": f"{title} — Silero (нейро)"})
+        except Exception:
+            pass
+        # Piper
+        labels = {
+            "dmitri": "Дмитрий", "ruslan": "Руслан", "denis": "Денис",
+            "irina": "Ирина", "natasha": "Наташа", "alan": "Alan (english)",
+        }
+        for f in self.available_voices():
+            label = f.name
+            low = f.name.lower()
+            for k, v in labels.items():
+                if k in low:
+                    label = v
+                    break
+            opts.append({"id": f"piper:{f.name}", "label": f"{label} — Piper"})
+        return opts
+
     def set_voice(self, name_or_path: str):
-        """Переключить голос Piper (и сохранить выбор в config.json)."""
+        """Переключить голос (silero:<speaker> или piper:<file>) и сохранить в config.json."""
         from pathlib import Path as _P
         try:
+            val = str(name_or_path or "").strip()
+            if val.startswith("silero:"):
+                spk = val.split(":", 1)[1].strip() or "aidar"
+                from voice.silero_tts import SileroTTS
+                new_engine = SileroTTS(self.brain, speaker=spk)
+                if not new_engine.is_available():
+                    return {"status": "error", "message": "Модель Silero TTS не найдена"}
+                self.engine = new_engine
+                self.engine_name = "silero"
+                self._init_error = None
+                try:
+                    self.brain.config.set("tts.primary_engine", "silero")
+                    self.brain.config.set("tts.silero.speaker", spk)
+                    self.brain.config.save()
+                except Exception:
+                    pass
+                self.logger.info(f"Голос переключён на Silero: {spk}")
+                return {"status": "ok", "message": f"Голос Silero: {spk}"}
+
+            piper_name = val.split(":", 1)[1] if val.startswith("piper:") else val
             from voice.piper_tts import PiperTTS
             target = None
             for f in self.available_voices():
-                if f.name == name_or_path or str(f) == str(name_or_path):
+                if f.name == piper_name or str(f) == piper_name:
                     target = f
                     break
             if target is None:
-                p = _P(name_or_path)
+                p = _P(piper_name)
                 if p.exists():
                     target = p
             if target is None:
@@ -108,6 +168,7 @@ class VoiceSpeaker:
             self.engine_name = "piper"
             self._init_error = None
             try:
+                self.brain.config.set("tts.primary_engine", "piper")
                 self.brain.config.set("tts.piper.model_path", f"models/tts/{target.name}")
                 self.brain.config.save()
             except Exception:
@@ -141,8 +202,32 @@ class VoiceSpeaker:
                     pass
 
     def _init_engines(self, brain):
-        # Primary: Piper TTS
-        if self.primary_engine == "piper":
+        lang = "ru-RU"
+        try:
+            lang = str((brain.config.get("voice", {}) or {}).get("language", "ru-RU")).lower()
+        except Exception:
+            pass
+        is_ru = lang.startswith("ru")
+
+        # Primary: Silero TTS (нейроголос, русский)
+        if self.primary_engine in ("silero", "auto") and is_ru:
+            try:
+                from voice.silero_tts import create_silero_tts
+                self.engine = create_silero_tts(brain)
+                self.engine_name = "silero"
+                if self.engine.is_available():
+                    self.logger.info("Silero TTS инициализирован (основной)")
+                    return
+                self.logger.warning("Silero TTS не готов, пробуем Piper")
+                self.engine = None
+                self.engine_name = None
+            except Exception as e:
+                self.logger.warning(f"Silero TTS не удался: {e}")
+                self.engine = None
+                self.engine_name = None
+
+        # Fallback 1: Piper TTS
+        if self.primary_engine in ("piper", "silero", "auto") or self.fallback_engine == "piper":
             try:
                 self.engine = create_piper_tts(brain)
                 self.engine_name = "piper"
@@ -151,11 +236,15 @@ class VoiceSpeaker:
                     return
                 else:
                     self.logger.warning("Piper TTS не готов, пробуем fallback")
+                    self.engine = None
+                    self.engine_name = None
             except Exception as e:
                 self.logger.warning(f"Piper TTS не удался: {e}")
+                self.engine = None
+                self.engine_name = None
 
-        # Fallback: pyttsx3
-        if self.fallback_engine == "pyttsx3" and pyttsx3 is not None:
+        # Fallback 2: pyttsx3
+        if pyttsx3 is not None:
             try:
                 engine = pyttsx3.init()
                 voice_config = brain.config.get("voice", {})
@@ -199,6 +288,17 @@ class VoiceSpeaker:
             self._try_fallback(text)
 
     def _try_fallback(self, text: str):
+        if self.engine_name == "silero":
+            try:
+                engine = create_piper_tts(self.brain)
+                if engine.is_available():
+                    engine.speak(text)
+                    self.engine = engine
+                    self.engine_name = "piper"
+                    self.logger.info("Переключились на Piper TTS")
+                    return
+            except Exception as e:
+                self.brain.logger.error(f"Fallback Piper не сработал: {e}")
         if self.engine_name == "piper" and self.fallback_engine == "pyttsx3" and pyttsx3 is not None:
             try:
                 engine = pyttsx3.init()

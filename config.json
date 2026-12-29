@@ -27,15 +27,21 @@
     "vision_model": "gpt-4o-mini"
   },
   "tts": {
-    "primary_engine": "piper",
-    "fallback_engine": "pyttsx3",
+    "primary_engine": "silero",
+    "fallback_engine": "piper",
+    "silero": {
+      "enabled": true,
+      "model_path": "models/tts/silero/v5_6_ru.pt",
+      "speaker": "aidar",
+      "sample_rate": 48000
+    },
     "piper": {
       "enabled": true,
       "model_path": "",
       "model_dir": "models/tts",
       "sample_rate": 16000,
       "length_scale": 1.0,
-      "pitch": 0.86,
+      "pitch": 1.0,
       "noise_scale": 0.55,
       "noise_w": 0.75,
       "sentence_silence": 0.22,

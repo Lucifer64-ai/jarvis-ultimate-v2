@@ -59,6 +59,11 @@ jobs:
           python -m piper.download_voices ru_RU-irina-medium --download-dir models/tts
         shell: pwsh
 
+      - name: Download Silero TTS model
+        run: |
+          python scripts/setup_models.py --silero-only
+        shell: pwsh
+
       - name: Download Vosk voice model
         run: |
           python scripts/setup_models.py --vosk-only
@@ -155,8 +160,25 @@ jobs:
               Write-Host "--- (нет каталога логов: $dir) ---"
             }
           }
-          $badPattern = 'llama\.cpp недоступен|scipy.*broken|Vosk не установлен|Vosk модель не найдена|Ошибка загрузки Vosk|Failed to create a model|Could not find PyAudio'
           $jarvisLogPath = Join-Path $exeLogs "jarvis.log"
+          if ($reached) {
+            $silDeadline = (Get-Date).AddSeconds(150)
+            while ((Get-Date) -lt $silDeadline) {
+              $jtxt = ""
+              if (Test-Path $jarvisLogPath) { $jtxt = (Get-Content $jarvisLogPath -Raw -ErrorAction SilentlyContinue) }
+              if ($jtxt -and (($jtxt -match "Silero TTS модель загружена") -or ($jtxt -match "Silero TTS ошибка"))) { break }
+              Start-Sleep -Seconds 3
+            }
+            $jtxt = ""
+            if (Test-Path $jarvisLogPath) { $jtxt = (Get-Content $jarvisLogPath -Raw -ErrorAction SilentlyContinue) }
+            if ($jtxt -and ($jtxt -match "Silero TTS модель загружена") -and ($jtxt -notmatch "Silero TTS ошибка")) {
+              Write-Host "✅ Smoke: Silero TTS модель загружена"
+            } else {
+              Write-Host "❌ Smoke: Silero TTS не загрузилась / ошибка"
+              $reached = $false
+            }
+          }
+          $badPattern = 'llama\.cpp недоступен|scipy.*broken|Vosk не установлен|Vosk модель не найдена|Ошибка загрузки Vosk|Failed to create a model|Could not find PyAudio|Silero TTS ошибка'
           if ((Test-Path $jarvisLogPath) -and (Select-String -Path $jarvisLogPath -Pattern $badPattern -Quiet)) {
             Write-Host "❌ Smoke: критичные ошибки в jarvis.log (LLM/scipy/голос)"
             $reached = $false

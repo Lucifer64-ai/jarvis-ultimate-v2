@@ -239,12 +239,31 @@ def setup_tts():
     results = []
     for v in voices:
         results.append(download_piper_voice(v, models_dir))
+    results.append(setup_silero())
 
     if any(results):
         print(f"\n✅ Голоса Piper сохранены в {models_dir}")
         return True
     print("\n⚠️  Не удалось скачать голоса Piper (нет сети?)")
     return False
+
+
+def setup_silero():
+    """Загрузка нейроголоса Silero TTS v5 (русский, ~147 МБ)."""
+    print("\n" + "=" * 60)
+    print("🗣️  НАСТРОЙКА SILERO TTS (нейроголос)")
+    print("=" * 60)
+    dest_dir = Path("models/tts/silero")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / "v5_6_ru.pt"
+    if dest.exists() and dest.stat().st_size > 100 * 1024 * 1024:
+        print(f"✅ Модель уже загружена: {dest}")
+        return True
+    url = "https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
+    ok = download_file(url, str(dest), "Silero TTS v5_6_ru (~147 МБ)")
+    if ok:
+        print(f"✅ Silero TTS сохранена: {dest}")
+    return ok
 
 
 def setup_llm(model_key: str = None):
@@ -406,9 +425,11 @@ def main():
                         help="Скачать только голоса Piper (для сборки/CI)")
     parser.add_argument("--vosk-only", action="store_true",
                         help="Скачать только модель Vosk (для сборки/CI)")
+    parser.add_argument("--silero-only", action="store_true",
+                        help="Скачать только модель Silero TTS (для сборки/CI)")
     args = parser.parse_args()
 
-    if args.llm_only or args.tts_only or args.vosk_only:
+    if args.llm_only or args.tts_only or args.vosk_only or args.silero_only:
         ok = True
         if args.llm_only:
             ok = setup_llm(args.llm) and ok
@@ -416,6 +437,8 @@ def main():
             ok = setup_tts() and ok
         if args.vosk_only:
             ok = setup_vosk() and ok
+        if args.silero_only:
+            ok = setup_silero() and ok
         return ok
 
     print("\n" + "=" * 60)
