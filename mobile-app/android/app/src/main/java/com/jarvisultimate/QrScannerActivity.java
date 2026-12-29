@@ -203,13 +203,25 @@ public class QrScannerActivity extends Activity implements SurfaceHolder.Callbac
         }
       }
 
-      PlanarYUVLuminanceSource source =
-          new PlanarYUVLuminanceSource(rotated, height, width, 0, 0, height, width, false);
-      BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
-      Result result;
-      synchronized (reader) {
-        reader.reset();
-        result = reader.decodeWithState(bitmap);
+      Result result = null;
+      // Сначала пробуем повёрнутый кадр (портрет), затем исходный — на случай иной ориентации
+      PlanarYUVLuminanceSource[] sources = new PlanarYUVLuminanceSource[] {
+          new PlanarYUVLuminanceSource(rotated, height, width, 0, 0, height, width, false),
+          new PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false),
+      };
+      for (PlanarYUVLuminanceSource source : sources) {
+        try {
+          BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
+          synchronized (reader) {
+            reader.reset();
+            result = reader.decodeWithState(bitmap);
+          }
+          if (result != null && result.getText() != null && !result.getText().isEmpty()) {
+            break;
+          }
+        } catch (Exception ignored) {
+          result = null;
+        }
       }
       if (result != null && result.getText() != null && !result.getText().isEmpty()) {
         scanning = false;

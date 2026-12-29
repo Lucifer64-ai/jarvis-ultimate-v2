@@ -255,6 +255,22 @@ class VoiceRecognizer:
         except Exception:
             return False
 
+    @staticmethod
+    def _levenshtein(a: str, b: str) -> int:
+        if a == b:
+            return 0
+        if not a:
+            return len(b)
+        if not b:
+            return len(a)
+        prev = list(range(len(b) + 1))
+        for i, ca in enumerate(a, 1):
+            cur = [i]
+            for j, cb in enumerate(b, 1):
+                cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+            prev = cur
+        return prev[-1]
+
     def _strip_wake_word(self, text: str):
         """Выделить слово-активацию («Джарвис»). Возвращает (очищенный текст, найдено ли)."""
         wake_cfg = "джарвис"
@@ -272,8 +288,28 @@ class VoiceRecognizer:
             m = re.search(rf"(?:^|[,\s]){re.escape(w)}(?=$|[,\s!?.:;])", low)
             if m:
                 cleaned = (low[:m.start()] + " " + low[m.end():]).strip(" ,.!?;:")
+                cleaned = re.sub(r"^\s*(?:слушай|послушай)[\s,]+", "", cleaned)
                 cleaned = re.sub(r"\s+", " ", cleaned)
                 return cleaned, True
+
+        # Нечёткое распознавание: Vosk small иногда слышит «Джарвис» как «жары», «джарвиз» и т.п.
+        tokens = re.findall(r"[a-zа-я0-9]+", low)
+        if tokens:
+            first = tokens[0]
+            wake_norms = ("джарвис", "jarvis")
+            fuzzy = (
+                first.startswith("джар")
+                or first.startswith("жар")
+                or first.startswith("джер")
+                or first.startswith("дарв")
+                or first.startswith("jar")
+                or (len(first) >= 4 and any(self._levenshtein(first, w) <= 2 for w in wake_norms))
+            )
+            if fuzzy:
+                rest = re.sub(rf"^\s*{re.escape(first)}[\s,.:;!?-]*", "", low)
+                rest = re.sub(r"^\s*(?:слушай|послушай)[\s,]+", "", rest)
+                rest = re.sub(r"\s+", " ", rest).strip(" ,.!?;:")
+                return rest, True
         return text.strip(), False
 
     def _is_echo(self, text: str) -> bool:
