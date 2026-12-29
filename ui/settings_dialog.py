@@ -334,11 +334,14 @@ class SettingsDialog(QDialog):
         if os.name != "nt":
             return
         try:
+            import tempfile
+            from pathlib import Path as _P
             exe = sys.executable
-            # Экранируем кавычки для PowerShell
             exe_ps = str(exe).replace("'", "''")
             ps = (
                 "$ErrorActionPreference='Stop'; "
+                "foreach ($n in @('JARVIS Ultimate','JARVIS Ultimate WS 8765','JARVIS Ultimate API 8080')) "
+                "{ Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue }; "
                 "New-NetFirewallRule -DisplayName 'JARVIS Ultimate' -Direction Inbound "
                 "-Action Allow -Profile Private,Domain -Program '" + exe_ps + "' | Out-Null; "
                 "New-NetFirewallRule -DisplayName 'JARVIS Ultimate WS 8765' -Direction Inbound "
@@ -347,9 +350,12 @@ class SettingsDialog(QDialog):
                 "-Action Allow -Profile Private,Domain -Protocol TCP -LocalPort 8080 | Out-Null; "
                 "Write-Output 'OK'"
             )
+            script_path = _P(tempfile.gettempdir()) / "jarvis_firewall_rules.ps1"
+            script_path.write_text(ps, encoding="utf-8-sig")
+            sp = str(script_path).replace("'", "''")
             cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-                   f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command',\"{ps}\""]
-            subprocess.run(cmd, timeout=60)
+                   f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{sp}'"]
+            subprocess.run(cmd, timeout=90)
             QMessageBox.information(
                 self, "Брандмауэр",
                 "Правила добавлены (если UAC был подтверждён).\n"
