@@ -154,6 +154,9 @@ a = Analysis(
         'joblib',
         'numpy',
         'scipy',
+        'scipy._cyutility',
+        'scipy._lib._ccallback',
+        'scipy._lib._ccallback_c',
         'scipy.sparse',
         'scipy.special',
         # Network & Smart Home
