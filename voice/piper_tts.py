@@ -21,12 +21,12 @@ DEFAULT_VOICE_NAME = "en_GB-alan-medium"
 
 
 class PiperTTS:
-    def __init__(self, brain):
+    def __init__(self, brain, model_path: Optional[str] = None):
         self.brain = brain
         self.logger = brain.logger
         config = brain.config.get("tts", {}).get("piper", {}) or {}
         self.enabled = config.get("enabled", True)
-        self.model_path = config.get("model_path", "") or ""
+        self.model_path = (model_path or config.get("model_path", "") or "")
         self.model_dir = Path(config.get("model_dir", "models/tts"))
         self.sample_rate = config.get("sample_rate", 16000)
         self.length_scale = config.get("length_scale", 1.0)
@@ -115,10 +115,23 @@ class PiperTTS:
         p = Path(raw)
         if p.is_absolute():
             return str(p)
-        for base in (Path.cwd(), self.model_dir, Path(__file__).resolve().parent.parent):
-            cand = (base / raw) if not p.exists() else p
-            if cand.exists():
-                return str(cand.resolve())
+        roots = [Path.cwd(), self.model_dir, Path(__file__).resolve().parent.parent]
+        try:
+            if getattr(sys, "frozen", False):
+                roots.append(Path(sys.executable).resolve().parent / "models" / "tts")
+                if getattr(sys, "_MEIPASS", None):
+                    roots.append(Path(sys._MEIPASS) / "models" / "tts")
+        except Exception:
+            pass
+        for base in roots:
+            try:
+                cand = base / raw
+                if cand.exists():
+                    return str(cand.resolve())
+            except Exception:
+                continue
+        if p.exists():
+            return str(p.resolve())
         return raw
 
     def _find_model(self) -> Optional[str]:
@@ -146,13 +159,19 @@ class PiperTTS:
         def _score(f: Path):
             name = f.name.lower()
             if prefer_ru:
-                if name.startswith("ru") and ("dmitri" in name or "ruslan" in name or "denis" in name):
+                if "dmitri" in name:
                     return 0
+                if "ruslan" in name:
+                    return 1
+                if "denis" in name:
+                    return 2
+                if name.startswith("ru"):
+                    return 3
                 if name.startswith("ru"):
                     return 1
                 if "en_gb" in name and "alan" in name:
-                    return 2
-                return 5
+                    return 4
+                return 6
             # English mode: британский мужской голос (манера J.A.R.V.I.S.)
             if "en_gb" in name and ("alan" in name or "male" in name or "vctk" in name):
                 return 0
@@ -167,6 +186,21 @@ class PiperTTS:
         return str(sorted(files, key=_score)[0])
 
     # ---------- синтез ----------
+    def _normalize_text_for_tts(self, text: str) -> str:
+        """Подготовить текст к озвучке (убрать странное чтение аббревиатуры J.A.R.V.I.S.)."""
+        t = str(text or "")
+        try:
+            name = Path(self.model_path or "").name.lower()
+            is_ru = ("ru_" in name) or name.startswith("ru-") or name.startswith("ru_")
+            if is_ru:
+                import re
+                # J.A.R.V.I.S. / JARVIS / Jarvis -> «Джарвис» (иначе espeak тянет гласные: «джеааарвис»)
+                t = re.sub(r"\bJ\.?\s*A\.?\s*R\.?\s*V\.?\s*I\.?\s*S\.?\b", "Джарвис", t, flags=re.IGNORECASE)
+                t = re.sub(r"\bJARVIS\b", "Джарвис", t, flags=re.IGNORECASE)
+        except Exception:
+            pass
+        return t
+
     def is_available(self) -> bool:
         return self._available and self.enabled
 
@@ -174,6 +208,7 @@ class PiperTTS:
         if not self.is_available():
             return {"status": "error", "message": "Piper TTS недоступен"}
         try:
+            text = self._normalize_text_for_tts(text)
             out_wav = output_wav or str(
                 Path(tempfile.gettempdir()) / f"jarvis_tts_{os.getpid()}.wav"
             )

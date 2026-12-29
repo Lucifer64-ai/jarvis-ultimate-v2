@@ -54,6 +54,9 @@ jobs:
         run: |
           python -m piper.download_voices en_GB-alan-medium --download-dir models/tts
           python -m piper.download_voices ru_RU-dmitri-medium --download-dir models/tts
+          python -m piper.download_voices ru_RU-ruslan-medium --download-dir models/tts
+          python -m piper.download_voices ru_RU-denis-medium --download-dir models/tts
+          python -m piper.download_voices ru_RU-irina-medium --download-dir models/tts
         shell: pwsh
 
       - name: Download Vosk voice model

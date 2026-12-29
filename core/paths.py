@@ -76,6 +76,32 @@ def prepare_home(verbose: bool = True) -> Path:
                 except Exception:
                     pass
 
+    # Миграция устаревших значений в пользовательском config.json
+    try:
+        import json as _json
+        cfg_path = home / "config.json"
+        if cfg_path.is_file():
+            cfg = _json.loads(cfg_path.read_text(encoding="utf-8"))
+            changed = False
+            try:
+                piper = cfg.setdefault("tts", {}).setdefault("piper", {})
+                if piper.get("length_scale") == 1.06:
+                    piper["length_scale"] = 1.0
+                    changed = True
+            except Exception:
+                pass
+            try:
+                vosk_path = str(cfg.get("voice", {}).get("vosk", {}).get("model_path", "") or "")
+                if "vosk-model-ru-0.42" in vosk_path:
+                    cfg["voice"]["vosk"]["model_path"] = "models/vosk/vosk-model-small-ru-0.22"
+                    changed = True
+            except Exception:
+                pass
+            if changed:
+                cfg_path.write_text(_json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
     if verbose:
         print(f"📁 Рабочий каталог JARVIS: {home}")
     try:

@@ -229,7 +229,13 @@ def setup_tts():
     models_dir = Path("models/tts")
     # en_GB-alan-medium — британский мужской голос, ближе всего к манере Джарвиса
     # ru_RU-dmitri-medium — русский мужской голос для ответов на русском
-    voices = ["en_GB-alan-medium", "ru_RU-dmitri-medium"]
+    voices = [
+        "en_GB-alan-medium",
+        "ru_RU-dmitri-medium",
+        "ru_RU-ruslan-medium",
+        "ru_RU-denis-medium",
+        "ru_RU-irina-medium",
+    ]
     results = []
     for v in voices:
         results.append(download_piper_voice(v, models_dir))

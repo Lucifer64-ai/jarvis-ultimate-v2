@@ -45,6 +45,78 @@ class VoiceSpeaker:
         except Exception:
             return False
 
+    def available_voices(self):
+        """Список доступных голосов Piper (.onnx) в пользовательском и встроенном каталогах."""
+        from pathlib import Path as _P
+        import sys as _sys
+        dirs = [_P("models/tts")]
+        try:
+            cfg_dir = (self.brain.config.get("tts", {}) or {}).get("piper", {}).get("model_dir")
+            if cfg_dir:
+                dirs.insert(0, _P(cfg_dir))
+        except Exception:
+            pass
+        try:
+            eng_dir = getattr(self.engine, "model_dir", None)
+            if eng_dir:
+                dirs.append(_P(eng_dir))
+        except Exception:
+            pass
+        try:
+            if getattr(_sys, "frozen", False):
+                dirs.append(_P(_sys.executable).resolve().parent / "models" / "tts")
+                if getattr(_sys, "_MEIPASS", None):
+                    dirs.append(_P(_sys._MEIPASS) / "models" / "tts")
+        except Exception:
+            pass
+        found = {}
+        for d in dirs:
+            try:
+                for f in sorted(_P(d).glob("*.onnx")):
+                    found.setdefault(f.name, f)
+            except Exception:
+                continue
+        return [found[k] for k in sorted(found)]
+
+    def current_voice_name(self) -> str:
+        from pathlib import Path as _P
+        try:
+            return _P(getattr(self.engine, "model_path", "") or "").name
+        except Exception:
+            return ""
+
+    def set_voice(self, name_or_path: str):
+        """Переключить голос Piper (и сохранить выбор в config.json)."""
+        from pathlib import Path as _P
+        try:
+            from voice.piper_tts import PiperTTS
+            target = None
+            for f in self.available_voices():
+                if f.name == name_or_path or str(f) == str(name_or_path):
+                    target = f
+                    break
+            if target is None:
+                p = _P(name_or_path)
+                if p.exists():
+                    target = p
+            if target is None:
+                return {"status": "error", "message": f"Голос не найден: {name_or_path}"}
+            new_engine = PiperTTS(self.brain, model_path=str(target))
+            if not new_engine.is_available():
+                return {"status": "error", "message": "Не удалось загрузить выбранный голос"}
+            self.engine = new_engine
+            self.engine_name = "piper"
+            self._init_error = None
+            try:
+                self.brain.config.set("tts.piper.model_path", f"models/tts/{target.name}")
+                self.brain.config.save()
+            except Exception:
+                pass
+            self.logger.info(f"Голос переключён: {target.name}")
+            return {"status": "ok", "message": f"Голос: {target.name}"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
     def _speak_worker(self):
         import time as _time
         while True:

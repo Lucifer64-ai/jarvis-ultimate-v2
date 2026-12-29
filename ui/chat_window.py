@@ -271,6 +271,8 @@ class ChatWindow(QWidget):
             self.voice_action.setCheckable(True)
             self.voice_action.setChecked(True)
             self.voice_action.triggered.connect(self._toggle_voice)
+            self.voices_menu = menu.addMenu("Голос")
+            self._refresh_voices_menu()
             menu.addSeparator()
             act_quit = menu.addAction("Выход")
             act_quit.triggered.connect(self.quit_application)
@@ -305,6 +307,63 @@ class ChatWindow(QWidget):
     def _on_tray_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.show_chat()
+
+    def _refresh_voices_menu(self) -> None:
+        try:
+            self.voices_menu.clear()
+        except Exception:
+            return
+        self._voice_group = None
+        speaker = getattr(self.brain, "voice_speaker", None)
+        if speaker is None or not hasattr(speaker, "available_voices"):
+            self.voices_menu.addAction("(голоса недоступны)")
+            return
+        try:
+            from PyQt5.QtWidgets import QAction, QActionGroup
+            group = QActionGroup(self)
+            group.setExclusive(True)
+            cur = speaker.current_voice_name() if hasattr(speaker, "current_voice_name") else ""
+            labels = {
+                "dmitri": "Дмитрий (рус.)",
+                "ruslan": "Руслан (рус.)",
+                "denis": "Денис (рус.)",
+                "irina": "Ирина (рус.)",
+                "natasha": "Наташа (рус.)",
+                "alan": "Alan (english)",
+            }
+            for f in speaker.available_voices():
+                label = f.name
+                low = f.name.lower()
+                for k, v in labels.items():
+                    if k in low:
+                        label = v
+                        break
+                act = QAction(label, self)
+                act.setCheckable(True)
+                act.setChecked(f.name == cur)
+                group.addAction(act)
+                act.triggered.connect(lambda _checked=False, _n=f.name: self._select_voice(_n))
+                self.voices_menu.addAction(act)
+            self._voice_group = group
+        except Exception:
+            pass
+
+    def _select_voice(self, name: str) -> None:
+        speaker = getattr(self.brain, "voice_speaker", None)
+        if speaker is None or not hasattr(speaker, "set_voice"):
+            return
+        res = speaker.set_voice(name)
+        if isinstance(res, dict) and res.get("status") == "ok":
+            self._refresh_voices_menu()
+            try:
+                speaker.speak("Слушаю, Сэр.")
+            except Exception:
+                pass
+        else:
+            try:
+                self.add_system(f"Не удалось переключить голос: {res}")
+            except Exception:
+                pass
 
     def _toggle_voice(self, checked: bool) -> None:
         try:

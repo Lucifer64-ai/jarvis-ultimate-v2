@@ -34,7 +34,7 @@
       "model_path": "",
       "model_dir": "models/tts",
       "sample_rate": 16000,
-      "length_scale": 1.06,
+      "length_scale": 1.0,
       "noise_scale": 0.55,
       "noise_w": 0.75,
       "sentence_silence": 0.22,
