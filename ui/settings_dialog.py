@@ -229,6 +229,54 @@ class SettingsDialog(QDialog):
         cf.addStretch()
         tabs.addTab(conn_tab, "Подключение")
 
+        # ---------------- API ключи ----------------
+        api_tab = QWidget()
+        apif = QFormLayout(api_tab)
+        apif.setSpacing(8)
+
+        try:
+            from core.paths import app_home as _app_home
+            self.env_path = _app_home() / ".env"
+        except Exception:
+            self.env_path = None
+        env_vals = self._read_env()
+
+        self.key_fields = {}
+        key_defs = [
+            ("OPENAI_API_KEY", "OpenAI API Key", True),
+            ("OPENAI_MODEL", "Модель OpenAI (например gpt-4o-mini)", False),
+            ("OPENWEATHER_API_KEY", "OpenWeather API Key (погода)", True),
+            ("NEWS_API_KEY", "NewsAPI Key (новости)", True),
+            ("HOME_ASSISTANT_URL", "Home Assistant URL", False),
+            ("HOME_ASSISTANT_TOKEN", "Home Assistant Token", True),
+        ]
+        for key, label, secret in key_defs:
+            edit = QLineEdit(env_vals.get(key, os.environ.get(key, "")))
+            if secret:
+                edit.setEchoMode(QLineEdit.Password)
+            self.key_fields[key] = (edit, secret, label)
+            apif.addRow(label + ":", edit)
+
+        self.show_keys = QCheckBox("Показать введённые ключи")
+        self.show_keys.toggled.connect(self._toggle_keys_visibility)
+        apif.addRow("", self.show_keys)
+
+        keys_note = QLabel(
+            "Все API-ключи необязательны: локальный ИИ (Qwen2.5), голос Silero и "
+            "распознавание Vosk работают офлайн без ключей и интернета.\n"
+            "Ключи сохраняются в файл .env рядом с конфигом приложения."
+        )
+        keys_note.setWordWrap(True)
+        keys_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        apif.addRow("", keys_note)
+
+        if self.env_path is not None:
+            env_label = QLabel(f"Файл: {self.env_path}")
+            env_label.setWordWrap(True)
+            env_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+            apif.addRow("", env_label)
+        tabs.addTab(api_tab, "API ключи")
+
         # ---------------- Система ----------------
         sys_tab = QWidget()
         sf = QVBoxLayout(sys_tab)
@@ -499,6 +547,73 @@ class SettingsDialog(QDialog):
         else:
             subprocess.Popen(["xdg-open", str(path)])
 
+    def _read_env(self):
+        values = {}
+        try:
+            if self.env_path is not None and self.env_path.is_file():
+                for line in self.env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    values[k] = v
+        except Exception:
+            pass
+        return values
+
+    def _toggle_keys_visibility(self, checked: bool):
+        for edit, secret, _label in getattr(self, "key_fields", {}).values():
+            if secret:
+                edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+
+    @staticmethod
+    def _env_quote(value: str) -> str:
+        value = str(value or "")
+        if value == "":
+            return ""
+        if any(ch in value for ch in " #\"'\n\r"):
+            return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return value
+
+    def _save_env(self):
+        if self.env_path is None:
+            return
+        new_vals = {}
+        for key, (edit, _secret, _label) in self.key_fields.items():
+            new_vals[key] = edit.text().strip()
+        existing_lines = []
+        written = set()
+        try:
+            if self.env_path.is_file():
+                for line in self.env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#") and "=" in stripped:
+                        k = stripped.split("=", 1)[0].strip()
+                        if k in new_vals:
+                            if k not in written:
+                                existing_lines.append(f"{k}={self._env_quote(new_vals[k])}")
+                                written.add(k)
+                            continue
+                    existing_lines.append(line)
+        except Exception:
+            existing_lines = []
+        for k, v in new_vals.items():
+            if k not in written:
+                existing_lines.append(f"{k}={self._env_quote(v)}")
+        try:
+            self.env_path.parent.mkdir(parents=True, exist_ok=True)
+            self.env_path.write_text("\n".join(existing_lines).rstrip() + "\n", encoding="utf-8")
+        except Exception as e:
+            raise RuntimeError(f"Не удалось сохранить .env: {e}")
+        # Применить в текущем процессе
+        for k, v in new_vals.items():
+            if v:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
+
     def _save(self):
         cfg = self.brain.config
         try:
@@ -529,6 +644,7 @@ class SettingsDialog(QDialog):
             cfg.set("mobile.require_approval", bool(self.require_approval.isChecked()))
 
             cfg.save()
+            self._save_env()
 
             # Обновить работающий LLM-роутер (без перезагрузки модели)
             try:
