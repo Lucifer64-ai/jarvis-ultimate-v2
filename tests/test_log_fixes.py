@@ -130,6 +130,56 @@ class ToastFallbackTests(unittest.TestCase):
         self.assertEqual(brain.logger.warning.call_count, 1)
 
 
+class AppLauncherLaunchTests(unittest.TestCase):
+    def setUp(self):
+        from core.brain import JarvisBrain
+        from modules.app_launcher import AppLauncher
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old_cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        brain = JarvisBrain.__new__(JarvisBrain)
+        brain.logger = Mock()
+        self.launcher = AppLauncher(brain)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.tmp.cleanup()
+
+    def test_existing_exe_launches_without_shell(self):
+        import subprocess
+
+        exe = Path(self.tmp.name) / "myapp.exe"
+        exe.write_text("x", encoding="utf-8")
+        self.launcher.apps["тест"] = str(exe)
+        with patch("modules.app_launcher.subprocess.Popen") as popen:
+            popen.return_value = Mock()
+            res = self.launcher.launch("запусти тест")
+        self.assertEqual(res["status"], "ok")
+        popen.assert_called_once()
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0], [str(exe)])
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertIs(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertTrue(kwargs["close_fds"])
+
+    def test_missing_app_returns_error_not_false_success(self):
+        self.launcher.apps["нет"] = "definitely-not-installed-xyz.exe"
+        with patch("modules.app_launcher.shutil.which", return_value=None), \
+                patch("modules.app_launcher.subprocess.Popen") as popen:
+            res = self.launcher.launch("запусти нет")
+        self.assertEqual(res["status"], "error")
+        popen.assert_not_called()
+
+    def test_browser_falls_back_to_default_browser_url(self):
+        self.launcher.apps["браузер"] = "chrome.exe"
+        with patch("modules.app_launcher.shutil.which", return_value=None), \
+                patch("modules.app_launcher.webbrowser.open", return_value=True) as wb:
+            res = self.launcher.launch("запусти браузер")
+        self.assertEqual(res["status"], "ok")
+        wb.assert_called_once_with("https://www.google.com")
+
+
 class SmokeHookTests(unittest.TestCase):
     def test_smoke_llm_clamps_and_returns_ok(self):
         import main

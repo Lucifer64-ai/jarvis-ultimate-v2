@@ -1,17 +1,52 @@
 """
-App Launcher - Запуск приложений по голосовым командам JARVIS
+App Launcher - Запуск приложений по голосовым командам JARVIS.
+
+Надёжно находит приложения Windows (PATH, App Paths реестра, типовые пути
+установки, ярлыки меню «Пуск») и не рапортует об успехе, если приложение
+фактически не найдено/не запущено.
 """
 
-import subprocess
-import os
 import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import webbrowser
 from pathlib import Path
-from typing import Dict, List, Optional
-import logging
+from typing import Dict, List, Optional, Tuple
 
 
 class AppLauncher:
     """Запуск приложений по голосовым командам."""
+
+    _ALIASES = {
+        "браузер": ["chrome", "google chrome", "msedge", "microsoft edge", "firefox", "yandex", "opera", "brave"],
+        "хром": ["chrome", "google chrome"],
+        "яндекс": ["yandex", "yandex browser", "browser"],
+        "edge": ["msedge", "microsoft edge"],
+        "телеграм": ["telegram"],
+        "телеграмм": ["telegram"],
+        "стим": ["steam"],
+        "спотифай": ["spotify"],
+        "ватсап": ["whatsapp"],
+        "ворд": ["word", "winword"],
+        "эксель": ["excel"],
+        "зум": ["zoom"],
+        "проводник": ["explorer", "file explorer"],
+        "блокнот": ["notepad"],
+        "калькулятор": ["calculator", "calc"],
+        "настройки": ["settings"],
+        "диспетчер задач": ["task manager"],
+        "фотографии": ["photos"],
+        "магазин": ["microsoft store", "store"],
+        "почта": ["mail", "outlook"],
+        "календарь": ["calendar", "outlook"],
+        "терминал": ["terminal", "windows terminal", "cmd"],
+        "командная строка": ["command prompt", "cmd"],
+        "рисование": ["paint"],
+        "paint": ["paint"],
+    }
 
     def __init__(self, brain):
         self.brain = brain
@@ -20,20 +55,14 @@ class AppLauncher:
         self.apps_file.parent.mkdir(exist_ok=True)
         self.apps: Dict[str, str] = self._load_apps()
 
-    def _load_apps(self) -> Dict[str, str]:
-        """Загрузка списка приложений."""
-        if self.apps_file.exists():
-            with open(self.apps_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-
-        # Стандартные приложения
+    def _default_apps(self) -> Dict[str, str]:
         return {
             "блокнот": "notepad.exe",
             "калькулятор": "calc.exe",
             "проводник": "explorer.exe",
             "браузер": "chrome.exe",
             "хром": "chrome.exe",
-            "яндекс": "firefox.exe",
+            "яндекс": "browser.exe",
             "edge": "msedge.exe",
             "терминал": "cmd.exe",
             "командная строка": "cmd.exe",
@@ -41,6 +70,7 @@ class AppLauncher:
             "настройки": "ms-settings:",
             "диспетчер задач": "taskmgr.exe",
             "paint": "mspaint.exe",
+            "рисование": "mspaint.exe",
             "фотографии": "ms-photos:",
             "магазин": "ms-windows-store:",
             "почта": "outlookmail:",
@@ -48,12 +78,43 @@ class AppLauncher:
             "youtube": "https://youtube.com",
             "ютуб": "https://youtube.com",
             "гугл": "https://google.com",
+            "google": "https://google.com",
             "github": "https://github.com",
             "телеграм": "telegram.exe",
+            "telegram": "telegram.exe",
             "discord": "discord.exe",
             "спотифай": "spotify.exe",
+            "spotify": "spotify.exe",
             "vlc": "vlc.exe",
+            "стим": "steam.exe",
+            "steam": "steam.exe",
+            "word": "winword.exe",
+            "ворд": "winword.exe",
+            "excel": "excel.exe",
+            "эксель": "excel.exe",
+            "zoom": "zoom.exe",
+            "зум": "zoom.exe",
+            "obs": "obs64.exe",
+            "whatsapp": "whatsapp.exe",
+            "ватсап": "whatsapp.exe",
         }
+
+    def _load_apps(self) -> Dict[str, str]:
+        """Загрузка списка приложений (с объединением стандартных значений)."""
+        apps = self._default_apps()
+        if self.apps_file.exists():
+            try:
+                loaded = json.loads(self.apps_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    for k, v in loaded.items():
+                        if str(k).strip() and v:
+                            apps[str(k).strip().lower()] = str(v)
+            except Exception as e:
+                try:
+                    self.logger.warning(f"Не удалось прочитать {self.apps_file}: {e}")
+                except Exception:
+                    pass
+        return apps
 
     def _save_apps(self):
         """Сохранение списка приложений."""
@@ -72,16 +133,272 @@ class AppLauncher:
             changed = False
             for p in prefixes:
                 if name == p:
-                    if p in ("программу", "приложение", "игру"):
-                        name = ""
-                    else:
-                        name = ""
+                    name = ""
                     changed = True
                 elif name.startswith(p + " ") or name.startswith(p + ",") or name.startswith(p + ":") \
                         or name.startswith(p + "."):
                     name = name[len(p) + 1:].strip()
                     changed = True
         return name.strip(" ,.!?:")
+
+    @staticmethod
+    def _expand_path(value: str) -> str:
+        text = str(value or "").strip().strip('"')
+        if not text:
+            return ""
+
+        def _repl(match):
+            return os.environ.get(match.group(1), match.group(0))
+
+        text = re.sub(r"%([A-Za-z0-9_()]+)%", _repl, text)
+        try:
+            text = os.path.expandvars(os.path.expanduser(text))
+        except Exception:
+            pass
+        return text
+
+    @staticmethod
+    def _env_any(*names: str) -> str:
+        for name in names:
+            value = os.environ.get(name)
+            if value:
+                return value
+        return ""
+
+    @staticmethod
+    def _known_windows_paths(name: str) -> List[str]:
+        low = Path(name).name.lower()
+        if low.endswith(".exe"):
+            low = low[:-4]
+        pf = AppLauncher._env_any("ProgramFiles", "PROGRAMFILES") or r"C:\Program Files"
+        pf86 = AppLauncher._env_any("ProgramFiles(x86)", "PROGRAMFILES(X86)", "programfiles(x86)") or r"C:\Program Files (x86)"
+        local = AppLauncher._env_any("LOCALAPPDATA", "LocalAppData")
+        roaming = AppLauncher._env_any("APPDATA", "AppData")
+        out: List[str] = []
+
+        def add(*parts):
+            if parts and all(parts):
+                out.append(os.path.join(*parts))
+
+        if low in ("chrome", "google chrome", "googlechrome"):
+            for base in (pf, pf86, local):
+                add(base, "Google", "Chrome", "Application", "chrome.exe")
+        elif low in ("msedge", "edge", "microsoft edge"):
+            for base in (pf86, pf, local):
+                add(base, "Microsoft", "Edge", "Application", "msedge.exe")
+        elif low in ("firefox", "mozilla firefox"):
+            for base in (pf, pf86, local):
+                add(base, "Mozilla Firefox", "firefox.exe")
+        elif low in ("browser", "yandex", "yandexbrowser", "яндекс"):
+            for base in (local, pf, pf86):
+                add(base, "Yandex", "YandexBrowser", "Application", "browser.exe")
+        elif low in ("telegram", "telegram desktop"):
+            for base in (roaming, local, pf, pf86):
+                add(base, "Telegram Desktop", "Telegram.exe")
+        elif low == "discord":
+            add(local, "Discord", "Discord.exe")
+            if local:
+                try:
+                    for p in sorted(Path(local, "Discord").glob("app-*/Discord.exe"), reverse=True):
+                        out.append(str(p))
+                except Exception:
+                    pass
+        elif low == "spotify":
+            for base in (roaming, local):
+                add(base, "Spotify", "Spotify.exe")
+        elif low == "vlc":
+            for base in (pf, pf86):
+                add(base, "VideoLAN", "VLC", "vlc.exe")
+        elif low in ("steam", "стим"):
+            for base in (pf86, pf):
+                add(base, "Steam", "steam.exe")
+        elif low in ("winword", "word"):
+            for base in (pf, pf86):
+                add(base, "Microsoft Office", "root", "Office16", "WINWORD.EXE")
+                add(base, "Microsoft Office", "Office16", "WINWORD.EXE")
+        elif low in ("excel",):
+            for base in (pf, pf86):
+                add(base, "Microsoft Office", "root", "Office16", "EXCEL.EXE")
+                add(base, "Microsoft Office", "Office16", "EXCEL.EXE")
+        elif low in ("zoom", "zoom.exe"):
+            for base in (local, roaming):
+                add(base, "Zoom", "bin", "Zoom.exe")
+        elif low in ("obs", "obs64", "obs studio"):
+            for base in (pf, pf86):
+                add(base, "obs-studio", "bin", "64bit", "obs64.exe")
+        return out
+
+    def _lookup_app_paths_registry(self, name: str) -> Optional[str]:
+        """Найти exe через реестр Windows App Paths (Chrome, Edge, Office и др.)."""
+        if os.name != "nt":
+            return None
+        try:
+            import winreg
+        except Exception:
+            return None
+        names = [name]
+        if not name.lower().endswith(".exe"):
+            names.append(name + ".exe")
+        roots = [winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE]
+        for root in roots:
+            for exe_name in names:
+                for prefix in (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+                    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths",
+                ):
+                    try:
+                        with winreg.OpenKey(root, prefix + "\\" + exe_name) as key:
+                            value, _ = winreg.QueryValueEx(key, "")
+                            value = AppLauncher._expand_path(str(value or ""))
+                            if value and os.path.isfile(value):
+                                return value
+                    except Exception:
+                        continue
+        return None
+
+    def _find_start_menu_shortcut(self, names: List[str]) -> Optional[str]:
+        """Поиск ярлыка приложения в меню «Пуск» (Windows)."""
+        if os.name != "nt":
+            return None
+        bases = []
+        for env_key in ("APPDATA", "PROGRAMDATA", "LOCALAPPDATA"):
+            base = self._env_any(env_key, env_key.lower())
+            if base:
+                bases.append(Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+        tokens: List[str] = []
+        for raw in names:
+            cleaned = self._clean_app_name(str(raw or ""))
+            if not cleaned:
+                continue
+            tokens.append(Path(cleaned).stem.lower())
+            tokens.extend(self._ALIASES.get(cleaned.lower(), []))
+        tokens = [t for t in dict.fromkeys(tokens) if t and len(t) >= 3]
+        if not tokens:
+            return None
+        best = None
+        for base in bases:
+            try:
+                links = list(base.rglob("*.lnk"))
+            except Exception:
+                continue
+            for lnk in links:
+                stem = lnk.stem.lower()
+                for idx, token in enumerate(tokens):
+                    if stem == token:
+                        return str(lnk)
+                    if token in stem:
+                        score = (idx, len(stem))
+                        if best is None or score < best[0]:
+                            best = (score, str(lnk))
+        return best[1] if best else None
+
+    def _resolve_launch_target(self, app_path: str, app_key: str = "") -> Optional[Tuple[str, object]]:
+        """Определить способ запуска: (kind, target) или None, если не найдено."""
+        raw = str(app_path or "").strip()
+        if not raw:
+            return None
+        low = raw.lower()
+        if low.startswith(("http://", "https://")):
+            return ("url", raw)
+        if low.startswith(("ms-", "shell:", "mailto:")):
+            return ("protocol", raw)
+
+        expanded = self._expand_path(raw)
+        try:
+            p = Path(expanded)
+            if p.is_file():
+                ext = p.suffix.lower()
+                if ext in (".exe", ".com"):
+                    return ("exe", str(p))
+                if ext in (".bat", ".cmd"):
+                    return ("shell_file", str(p))
+                return ("shell_file", str(p))  # .lnk, .url, документы — через ShellExecute
+            if p.is_dir():
+                return ("folder", str(p))
+        except Exception:
+            pass
+
+        # Путь с аргументами: "C:\...\Update.exe --processStart ..."
+        tokens = []
+        try:
+            tokens = shlex.split(expanded, posix=False)
+        except Exception:
+            tokens = []
+        if tokens and len(tokens) > 1:
+            first = self._expand_path(tokens[0].strip('"'))
+            try:
+                if Path(first).is_file():
+                    return ("exe_args", [first] + [str(t).strip('"') for t in tokens[1:]])
+            except Exception:
+                pass
+
+        bare = (tokens[0].strip('"') if tokens else expanded.strip()).strip()
+        if not bare:
+            return None
+        if os.path.sep in bare or (os.altsep and os.altsep in bare):
+            return None  # путь указан, но файла нет
+
+        found = shutil.which(bare)
+        if found:
+            return ("exe", found)
+
+        reg = self._lookup_app_paths_registry(bare)
+        if reg:
+            return ("exe", reg)
+
+        for cand in self._known_windows_paths(bare):
+            try:
+                if os.path.isfile(cand):
+                    return ("exe", cand)
+            except Exception:
+                continue
+
+        lnk = self._find_start_menu_shortcut([app_key, bare])
+        if lnk:
+            return ("lnk", lnk)
+        return None
+
+    def _spawn(self, cmd: List[str], cwd: Optional[str] = None):
+        kwargs = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "close_fds": True,
+        }
+        if cwd:
+            kwargs["cwd"] = cwd
+        if os.name == "nt":
+            try:
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            except Exception:
+                pass
+        return subprocess.Popen(cmd, **kwargs)
+
+    def _launch_resolved(self, kind: str, target) -> None:
+        if kind == "exe":
+            self._spawn([str(target)])
+            return
+        if kind == "exe_args":
+            cmd = [str(x) for x in target]
+            cwd = str(Path(cmd[0]).parent) if cmd else None
+            self._spawn(cmd, cwd=cwd)
+            return
+        if kind == "folder":
+            if os.name == "nt":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            else:
+                self._spawn(["xdg-open", str(target)])
+            return
+        if kind in ("shell_file", "lnk", "url", "protocol"):
+            if os.name == "nt":
+                os.startfile(str(target))  # type: ignore[attr-defined]
+            elif kind == "url":
+                if not webbrowser.open(str(target)):
+                    raise RuntimeError("Не удалось открыть браузер")
+            else:
+                self._spawn(["xdg-open", str(target)])
+            return
+        raise RuntimeError(f"Неизвестный тип запуска: {kind}")
 
     def launch(self, app_name: str) -> Dict:
         """Запуск приложения."""
@@ -95,36 +412,49 @@ class AppLauncher:
             if cleaned in self.apps:
                 target = cleaned
             elif cleaned:
-                # частичное совпадение: выбираем самое длинное совпадение
                 matches = [k for k in self.apps if k in cleaned or cleaned in k]
                 if matches:
                     target = max(matches, key=len)
 
-        # Поиск в списке
-        if target:
-            app_path = self.apps[target]
+        if not target:
+            return {
+                "status": "error",
+                "message": f"Приложение '{app_name}' не найдено. Скажите 'добавь приложение {app_name}'"
+            }
 
-            try:
-                # Если это URL
-                if app_path.startswith("http://") or app_path.startswith("https://"):
-                    subprocess.Popen(["start", app_path], shell=True)
-                    return {"status": "ok", "message": f"Открываю {target}..."}
+        app_path = self.apps[target]
+        resolved = self._resolve_launch_target(app_path, target)
+        # Если Chrome не установлен — пробуем Edge/Firefox/Yandex, затем браузер по умолчанию
+        if resolved is None and str(app_path).lower() in ("chrome.exe", "chrome"):
+            for alt in ("msedge.exe", "firefox.exe", "browser.exe"):
+                resolved = self._resolve_launch_target(alt, target)
+                if resolved is not None:
+                    break
+        if resolved is None and target in ("браузер", "хром", "browser"):
+            resolved = ("url", "https://www.google.com")
 
-                # Если это команда Windows
-                elif app_path.startswith("ms-"):
-                    subprocess.Popen(["start", app_path], shell=True)
-                    return {"status": "ok", "message": f"Открываю {target}..."}
+        if resolved is None:
+            self.logger.warning(
+                f"Приложение не найдено: {target} -> {app_path}"
+            )
+            return {
+                "status": "error",
+                "message": (
+                    f"Не удалось найти «{target}» ({app_path}). "
+                    "Проверьте, что приложение установлено, или добавьте его путь."
+                )
+            }
 
-                # Если это exe файл
-                else:
-                    subprocess.Popen(app_path, shell=True)
-                    return {"status": "ok", "message": f"Запускаю {target}..."}
-
-            except Exception as e:
-                self.logger.error(f"Ошибка запуска {target}: {e}")
-                return {"status": "error", "message": f"Не удалось запустить {target}: {e}"}
-
-        return {"status": "error", "message": f"Приложение '{app_name}' не найдено. Скажите 'добавь приложение {app_name}'"}
+        kind, resolved_target = resolved
+        try:
+            self.logger.info(f"Запуск {target}: {app_path} -> {kind}: {resolved_target}")
+            self._launch_resolved(kind, resolved_target)
+            if kind in ("url", "protocol", "folder", "shell_file", "lnk"):
+                return {"status": "ok", "message": f"Открываю {target}..."}
+            return {"status": "ok", "message": f"Запускаю {target}..."}
+        except Exception as e:
+            self.logger.error(f"Ошибка запуска {target} ({app_path}): {e}")
+            return {"status": "error", "message": f"Не удалось запустить {target}: {e}"}
 
     def add_app(self, name: str, path: str) -> Dict:
         """Добавить новое приложение."""
