@@ -24,11 +24,13 @@ export default class WebSocketService {
     this._heartbeatTimer = null;
     this._reconnectTimer = null;
     this._authTimer = null;
+    this._authed = false;
   }
 
   connect() {
     return new Promise((resolve, reject) => {
       let settled = false;
+      this._authed = false;
       const settleOk = () => {
         if (!settled) {
           settled = true;
@@ -49,10 +51,8 @@ export default class WebSocketService {
         this.ws = new WebSocket(this.url);
 
         this.ws.onopen = async () => {
-          console.log('WebSocket подключен');
-          this.reconnectAttempts = 0;
+          console.log('WebSocket подключен (ожидание авторизации)');
           this._startHeartbeat();
-          if (this.onConnect) this.onConnect();
 
           const token = this.authToken
             || (await AsyncStorage.getItem('device_token'))
@@ -89,6 +89,11 @@ export default class WebSocketService {
               this.authToken = data.device_token;
               await AsyncStorage.setItem('device_token', data.device_token);
             }
+            if (!this._authed) {
+              this._authed = true;
+              this.reconnectAttempts = 0;
+              if (this.onConnect) this.onConnect();
+            }
             settleOk();
             if (this.onMessage) this.onMessage(data);
             return;
@@ -109,8 +114,10 @@ export default class WebSocketService {
 
         this.ws.onclose = () => {
           console.log('WebSocket отключен');
+          const wasAuthed = this._authed;
+          this._authed = false;
           this._stopHeartbeat();
-          if (this.onDisconnect) this.onDisconnect();
+          if (wasAuthed && this.onDisconnect) this.onDisconnect();
           settleErr(new Error('Соединение закрыто до завершения авторизации'));
           this.attemptReconnect();
         };
@@ -186,6 +193,6 @@ export default class WebSocketService {
   }
 
   isConnected() {
-    return this.ws && this.ws.readyState === WebSocket.OPEN;
+    return Boolean(this._authed && this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 }

@@ -30,24 +30,65 @@ class SmartHome:
         self.brain = brain
         self.logger = brain.logger
 
-        # Конфигурация
-        sh_config = brain.config.get("smart_home", {})
-        self.enabled = sh_config.get("enabled", False)
-        self.provider = sh_config.get("provider", "home_assistant")  # home_assistant, mqtt, both
-        self.ha_url = sh_config.get("url", "http://homeassistant.local:8123")
-        self.ha_token = sh_config.get("token", "")
-        self.mqtt_broker = sh_config.get("mqtt_broker", "localhost")
-        self.mqtt_port = sh_config.get("mqtt_port", 1883)
-        self.mqtt_user = sh_config.get("mqtt_user", "")
-        self.mqtt_pass = sh_config.get("mqtt_pass", "")
-
         # Состояние устройств
         self.devices: Dict[str, Dict] = {}
         self.mqtt_client = None
         self.mqtt_connected = False
 
+        # Конфигурация (.env из окна настроек имеет приоритет над config.json)
+        self.enabled = False
+        self.provider = "home_assistant"
+        self.ha_url = ""
+        self.ha_token = ""
+        self.mqtt_broker = "localhost"
+        self.mqtt_port = 1883
+        self.mqtt_user = ""
+        self.mqtt_pass = ""
+        self._load_config()
+
         # Инициализация
         self._init_connections()
+
+    def _config_env(self, key: str, default: str = "") -> str:
+        try:
+            value = self.brain.config.get_env(key)
+            if isinstance(value, str):
+                return value.strip()
+        except Exception:
+            pass
+        return default
+
+    def _load_config(self):
+        try:
+            sh_config = self.brain.config.get("smart_home", {}) or {}
+        except Exception:
+            sh_config = {}
+        self.provider = str(sh_config.get("provider") or "home_assistant").strip().lower()
+        cfg_url = str(sh_config.get("url") or "").strip()
+        cfg_token = str(sh_config.get("token") or "").strip()
+        env_url = self._config_env("HOME_ASSISTANT_URL")
+        env_token = self._config_env("HOME_ASSISTANT_TOKEN")
+        self.ha_url = (env_url or cfg_url or "http://homeassistant.local:8123").rstrip("/")
+        self.ha_token = env_token or cfg_token
+        configured_ha = bool(env_url and env_token)
+        # Ключи Home Assistant из раздела «Сервисы и ключи» включают модуль автоматически
+        self.enabled = bool(sh_config.get("enabled", False)) or configured_ha
+        self.mqtt_broker = sh_config.get("mqtt_broker", "localhost")
+        self.mqtt_port = sh_config.get("mqtt_port", 1883)
+        self.mqtt_user = sh_config.get("mqtt_user", "")
+        self.mqtt_pass = sh_config.get("mqtt_pass", "")
+
+    def reload_config(self) -> Dict:
+        """Перечитать настройки Home Assistant после сохранения в окне настроек."""
+        old = (self.ha_url, self.ha_token, self.enabled, self.provider)
+        self._load_config()
+        new = (self.ha_url, self.ha_token, self.enabled, self.provider)
+        if (new != old and self.enabled
+                and self.provider in ("home_assistant", "both")
+                and REQUESTS_AVAILABLE):
+            import threading
+            threading.Thread(target=self._init_home_assistant, daemon=True).start()
+        return {"status": "ok", "enabled": self.enabled, "url": self.ha_url}
 
     def _init_connections(self):
         """Инициализация подключений к умному дому."""
@@ -63,6 +104,9 @@ class SmartHome:
 
     def _init_home_assistant(self):
         """Инициализация подключения к Home Assistant."""
+        if not self.ha_url or not self.ha_token:
+            self.logger.warning("Home Assistant не настроен (укажите URL и токен в настройках)")
+            return
         try:
             headers = {"Authorization": f"Bearer {self.ha_token}"}
             response = requests.get(f"{self.ha_url}/api/states", headers=headers, timeout=5)

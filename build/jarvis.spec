@@ -207,6 +207,7 @@ a = Analysis(
         'core',
         'core.brain',
         'core.config',
+        'core.settings_hooks',
         'core.websocket_server',
         'core.task_store',
         'core.qr_connection',

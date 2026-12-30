@@ -2,6 +2,7 @@
 Интеграция JARVIS с Home Assistant
 """
 
+import os
 import aiohttp
 import asyncio
 from typing import Dict, List, Optional
@@ -26,8 +27,33 @@ class HomeAssistantIntegration:
 
         self.session: Optional[aiohttp.ClientSession] = None
 
+    def _refresh_credentials(self) -> bool:
+        """Подтянуть актуальные URL/токен из окружения/.env (после настроек)."""
+        old = (self.url, self.token)
+        try:
+            url = os.environ.get("HOME_ASSISTANT_URL")
+            token = os.environ.get("HOME_ASSISTANT_TOKEN")
+            if url is None:
+                url = self.brain.config.home_assistant_url
+            if token is None:
+                token = self.brain.config.home_assistant_token
+            if url is not None:
+                self.url = str(url).strip().rstrip("/")
+            if token is not None:
+                self.token = str(token).strip()
+        except Exception:
+            pass
+        return old != (self.url, self.token)
+
     async def _ensure_session(self):
         """Создание HTTP сессии."""
+        if self._refresh_credentials() and self.session is not None and not self.session.closed:
+            try:
+                await self.session.close()
+            except Exception:
+                pass
+            self.session = None
+
         if not self.url or not self.token:
             raise Exception("Home Assistant не настроен")
 

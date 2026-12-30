@@ -282,6 +282,7 @@ class OllamaIntegration:
 
     def chat(self, message: str, context: str = "") -> Dict:
         """Отправить сообщение в локальную LLM."""
+        self.refresh_config()
         # Убедиться, что Ollama запущен и модель доступна
         if not self.is_available:
             result = self.ensure_ollama_running()
@@ -353,10 +354,15 @@ class OllamaIntegration:
             }
 
     def _build_prompt(self, message: str, context: str = "") -> str:
-        """Построение промпта с контекстом."""
+        """Построение промпта с контекстом (промт ИИ + стиль голосового модуля)."""
         try:
-            from ai.jarvis_persona import build_system_prompt
-            system_prompt = build_system_prompt()
+            from ai.jarvis_persona import build_configured_system_prompt
+            try:
+                ai_config = self.brain.config.get("ai", {}) or {}
+                voice_prompt = self.brain.config.get("voice.prompt", "")
+            except Exception:
+                ai_config, voice_prompt = {}, ""
+            system_prompt = build_configured_system_prompt(ai_config, voice_prompt)
         except Exception:
             system_prompt = (
                 "Ты — J.A.R.V.I.S., персональный ИИ-ассистент в духе Джарвиса. "
@@ -380,6 +386,18 @@ class OllamaIntegration:
 JARVIS:"""
 
         return prompt
+
+    def refresh_config(self) -> Dict:
+        """Подтянуть настройки Ollama из config.json (base_url, модель)."""
+        try:
+            ollama_config = (self.brain.config.get("ai", {}) or {}).get("ollama", {}) or {}
+            self.base_url = str(ollama_config.get("base_url") or self.base_url).rstrip("/")
+            new_model = str(ollama_config.get("default_model") or "").strip()
+            if new_model:
+                self.model = new_model
+        except Exception:
+            pass
+        return {"status": "ok", "model": self.model, "base_url": self.base_url}
 
     def clear_history(self) -> Dict:
         """Очистить историю разговора."""

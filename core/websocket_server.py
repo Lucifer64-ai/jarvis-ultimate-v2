@@ -76,7 +76,7 @@ class JarvisWebSocketServer:
 
     def _ensure_device_ids(self):
         changed = False
-        for token, data in self.devices.items():
+        for token, data in list(self.devices.items()):
             if isinstance(data, dict) and not data.get("id"):
                 data["id"] = secrets.token_hex(4)
                 changed = True
@@ -87,7 +87,7 @@ class JarvisWebSocketServer:
         """Список доверенных устройств (для окна «Безопасность»)."""
         self._ensure_device_ids()
         out = []
-        for token, data in self.devices.items():
+        for token, data in list(self.devices.items()):
             try:
                 if datetime.now() > datetime.fromisoformat(data.get("expires", "2000-01-01T00:00:00")):
                     continue
@@ -163,6 +163,19 @@ class JarvisWebSocketServer:
     def _generate_pair_code() -> str:
         alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         return "".join(secrets.choice(alphabet) for _ in range(5))
+
+    @staticmethod
+    def _extract_ip(address) -> str:
+        """IP клиента без порта (для rate-limit по адресу, а не по соединению)."""
+        if isinstance(address, (tuple, list)) and address:
+            return str(address[0])
+        text = str(address or "").strip()
+        if text.startswith("(") and text.endswith(")"):
+            text = text[1:-1]
+        parts = [p.strip().strip("'\"") for p in text.split(",")]
+        if parts and parts[0]:
+            return parts[0]
+        return "unknown"
 
     async def _request_device_approval(self, device_name: str, code: str, client_address) -> bool:
         handler = getattr(self.brain, "request_device_approval", None)
@@ -250,6 +263,8 @@ class JarvisWebSocketServer:
         self.client_info[websocket] = {
             "device_name": "Unknown",
             "address": str(client_address),
+            "ip": self._extract_ip(client_address),
+            "authenticated": False,
             "connected_at": datetime.now().isoformat()
         }
 
@@ -261,11 +276,13 @@ class JarvisWebSocketServer:
                 "timestamp": datetime.now().isoformat()
             }))
 
-            # Слушаем сообщения
+            # Слушаем сообщения; неавторизованные соединения закрываем через 60 сек,
+            # даже если клиент молчит (таймаут работает и без входящих сообщений).
             _connected_at = time.time()
-            async for message in websocket:
+            while True:
                 if not self.client_info.get(websocket, {}).get("authenticated"):
-                    if time.time() - _connected_at > 60:
+                    remaining = 60.0 - (time.time() - _connected_at)
+                    if remaining <= 0:
                         try:
                             await websocket.send(json.dumps({
                                 "type": "auth_error",
@@ -274,6 +291,19 @@ class JarvisWebSocketServer:
                         except Exception:
                             pass
                         break
+                    try:
+                        message = await asyncio.wait_for(websocket.recv(), timeout=remaining)
+                    except asyncio.TimeoutError:
+                        try:
+                            await websocket.send(json.dumps({
+                                "type": "auth_error",
+                                "message": "Таймаут авторизации (60 сек)",
+                            }))
+                        except Exception:
+                            pass
+                        break
+                else:
+                    message = await websocket.recv()
                 await self.process_message(websocket, message)
 
         except websockets.exceptions.ConnectionClosed:
@@ -281,8 +311,8 @@ class JarvisWebSocketServer:
         except Exception as e:
             self.logger.error(f"Ошибка обработки клиента: {e}")
         finally:
-            self.connected_clients.remove(websocket)
-            del self.client_info[websocket]
+            self.connected_clients.discard(websocket)
+            self.client_info.pop(websocket, None)
 
     async def process_message(self, websocket, message):
         """Обработка входящего сообщения."""
@@ -296,7 +326,8 @@ class JarvisWebSocketServer:
                 # Авторизация: одноразовый QR-токен ИЛИ долгоживущий токен устройства
                 if not hasattr(self, "_auth_failures"):
                     self._auth_failures = {}
-                _ip = str(self.client_info.get(websocket, {}).get("address", "unknown"))
+                _info = self.client_info.get(websocket, {})
+                _ip = str(_info.get("ip") or self._extract_ip(_info.get("address")) or "unknown")
                 _now = time.time()
                 _fails = [t for t in self._auth_failures.get(_ip, []) if _now - t < 300]
                 self._auth_failures[_ip] = _fails
@@ -313,6 +344,7 @@ class JarvisWebSocketServer:
                     return
                 token = data.get("token")
                 device = self.validate_device_token(token)
+                reused_token = token if device is not None else None
                 result = None
                 if device is not None:
                     self.client_info[websocket]["device_name"] = (
@@ -365,10 +397,14 @@ class JarvisWebSocketServer:
                     result = {"status": "error", "message": "Неверный токен"}
 
                 if result["status"] == "ok":
-                    # Выдаём долгоживущий токен для постоянного переподключения
-                    persistent = self.issue_device_token(
-                        self.client_info[websocket].get("device_name", "Mobile")
-                    )
+                    # Доверенное устройство переподключается по тому же токену;
+                    # новый долгоживущий токен выдаём только после QR + Steam Guard.
+                    if reused_token:
+                        persistent = reused_token
+                    else:
+                        persistent = self.issue_device_token(
+                            self.client_info[websocket].get("device_name", "Mobile")
+                        )
                     self.client_info[websocket]["token"] = persistent
                     await websocket.send(json.dumps({
                         "type": "auth_success",

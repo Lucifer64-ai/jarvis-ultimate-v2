@@ -10,21 +10,22 @@ from datetime import datetime
 
 
 class ChatGPTIntegration:
-    """Интеграция с ChatGPT для сложных диалогов."""
+    """Интеграция с ChatGPT для сложных диалогов (OpenAI SDK v1)."""
 
     def __init__(self, brain):
         self.brain = brain
         self.logger = brain.logger
 
-        # API ключ
-        self.api_key = os.getenv("OPENAI_API_KEY", "")
+        # API ключ (обновляется из .env/настроек через refresh_config)
+        self.api_key = ""
+        self.client = None
 
         # Контекст разговора
         self.conversation_history: List[Dict] = []
         self.max_history = 20  # Максимум сообщений в истории
 
-        # Настройки
-        self.model = "gpt-3.5-turbo"
+        # Настройки по умолчанию
+        self.model = "gpt-4o-mini"
         self.temperature = 0.7
         self.max_tokens = 500
 
@@ -38,62 +39,148 @@ class ChatGPTIntegration:
                 "по-британски сдержанно. Ты именно Джарвис, а не Тони Старк."
             )
 
-        # Инициализация
-        self._init_client()
+        self.refresh_config()
 
-    def _init_client(self):
-        """Инициализация клиента OpenAI."""
+    def _resolve_api_key(self) -> str:
+        """Текущий ключ OpenAI: .env/окружение -> config.json."""
+        env_val = None
         try:
-            import openai
-            openai.api_key = self.api_key
-            self.client = openai
-            self.logger.info("ChatGPT клиент инициализирован")
+            env_val = self.brain.config.get_env("OPENAI_API_KEY")
+        except Exception:
+            env_val = None
+        if env_val is None:
+            env_val = os.getenv("OPENAI_API_KEY")
+        key = str(env_val or "").strip()
+        if not key:
+            try:
+                key = str(self.brain.config.get("ai.api_key", "") or "").strip()
+            except Exception:
+                key = ""
+        if key in ("your_api_key_here", "your_openai_api_key_here"):
+            return ""
+        return key
+
+    def _create_client(self, api_key: str):
+        if not api_key:
+            return None
+        try:
+            from openai import OpenAI
+            kwargs = {"api_key": api_key}
+            base_url = ""
+            try:
+                base_url = str(self.brain.config.get_env("OPENAI_BASE_URL") or "").strip()
+            except Exception:
+                base_url = ""
+            if not base_url:
+                base_url = str(os.getenv("OPENAI_BASE_URL") or "").strip()
+            if base_url:
+                kwargs["base_url"] = base_url
+            return OpenAI(**kwargs)
         except ImportError:
             self.logger.error("OpenAI библиотека не установлена")
-            self.client = None
+            return None
         except Exception as e:
             self.logger.error(f"Ошибка инициализации ChatGPT: {e}")
+            return None
+
+    def refresh_config(self) -> Dict:
+        """Подтянуть ключ, модель и промты из текущих настроек (ИИ + голосовой модуль)."""
+        key = self._resolve_api_key()
+        key_changed = key != getattr(self, "api_key", "")
+
+        try:
+            cfg = self.brain.config
+        except Exception:
+            cfg = None
+
+        model = ""
+        ai_config = {}
+        if cfg is not None:
+            try:
+                ai_config = cfg.get("ai", {}) or {}
+            except Exception:
+                ai_config = {}
+            try:
+                model = str((ai_config or {}).get("model", "") or "").strip()
+            except Exception:
+                model = ""
+            if not model:
+                try:
+                    model = str(cfg.openai_model or "").strip()
+                except Exception:
+                    model = ""
+            try:
+                self.max_tokens = int(cfg.openai_max_tokens)
+            except Exception:
+                pass
+            try:
+                self.temperature = float(cfg.openai_temperature)
+            except Exception:
+                pass
+        self.model = model or self.model or "gpt-4o-mini"
+
+        try:
+            voice_prompt = cfg.get("voice.prompt", "") if cfg is not None else ""
+            from ai.jarvis_persona import build_configured_system_prompt
+            self.system_prompt = build_configured_system_prompt(ai_config, voice_prompt)
+        except Exception:
+            pass
+
+        self.api_key = key
+        if key_changed or (key and self.client is None):
+            self.client = self._create_client(key)
+        if not key:
             self.client = None
+        return {
+            "status": "ok",
+            "configured": bool(self.api_key and self.client is not None),
+            "model": self.model,
+        }
 
     def chat(self, message: str, context: str = "") -> Dict:
         """Отправить сообщение и получить ответ."""
+        self.refresh_config()
+        if not self.api_key:
+            return {
+                "status": "error",
+                "message": "ChatGPT не настроен. Укажите API-ключ OpenAI в настройках (ИИ-модуль)."
+            }
         if not self.client:
             return {
                 "status": "error",
-                "message": "ChatGPT не настроен. Установите OPENAI_API_KEY"
+                "message": "OpenAI клиент недоступен (проверьте установку пакета openai)"
             }
 
-        try:
-            # Добавляем сообщение в историю
-            self.conversation_history.append({
-                "role": "user",
-                "content": message,
-                "timestamp": datetime.now().isoformat()
+        # Добавляем сообщение в историю
+        self.conversation_history.append({
+            "role": "user",
+            "content": message,
+            "timestamp": datetime.now().isoformat()
+        })
+
+        # Ограничиваем историю
+        if len(self.conversation_history) > self.max_history:
+            self.conversation_history = self.conversation_history[-self.max_history:]
+
+        # Формируем сообщения для API
+        messages = [{"role": "system", "content": self.system_prompt}]
+
+        # Добавляем контекст если есть
+        if context:
+            messages.append({
+                "role": "system",
+                "content": f"Дополнительный контекст: {context}"
             })
 
-            # Ограничиваем историю
-            if len(self.conversation_history) > self.max_history:
-                self.conversation_history = self.conversation_history[-self.max_history:]
+        # Добавляем историю
+        for msg in self.conversation_history:
+            messages.append({
+                "role": msg["role"],
+                "content": msg["content"]
+            })
 
-            # Формируем сообщения для API
-            messages = [{"role": "system", "content": self.system_prompt}]
-
-            # Добавляем контекст если есть
-            if context:
-                messages.append({
-                    "role": "system",
-                    "content": f"Дополнительный контекст: {context}"
-                })
-
-            # Добавляем историю
-            for msg in self.conversation_history:
-                messages.append({
-                    "role": msg["role"],
-                    "content": msg["content"]
-                })
-
-            # Запрос к API
-            response = self.client.ChatCompletion.create(
+        try:
+            response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
                 temperature=self.temperature,
@@ -101,7 +188,7 @@ class ChatGPTIntegration:
             )
 
             # Извлекаем ответ
-            assistant_message = response.choices[0].message.content
+            assistant_message = response.choices[0].message.content or ""
 
             # Добавляем ответ в историю
             self.conversation_history.append({
@@ -112,14 +199,23 @@ class ChatGPTIntegration:
 
             self.logger.info(f"ChatGPT ответ: {assistant_message[:100]}...")
 
+            usage = getattr(response, "usage", None)
             return {
                 "status": "ok",
                 "message": assistant_message,
                 "model": self.model,
-                "tokens_used": response.usage.total_tokens if hasattr(response, 'usage') else 0
+                "tokens_used": getattr(usage, "total_tokens", 0) if usage is not None else 0
             }
 
         except Exception as e:
+            # Убираем неотправленное сообщение пользователя из истории
+            try:
+                if (self.conversation_history
+                        and isinstance(self.conversation_history[-1], dict)
+                        and self.conversation_history[-1].get("role") == "user"):
+                    self.conversation_history.pop()
+            except Exception:
+                pass
             self.logger.error(f"Ошибка ChatGPT: {e}")
             return {
                 "status": "error",
@@ -141,13 +237,10 @@ class ChatGPTIntegration:
         }
 
     def set_model(self, model: str) -> Dict:
-        """Установить модель ChatGPT."""
-        valid_models = ["gpt-3.5-turbo", "gpt-4", "gpt-4-turbo"]
-        if model not in valid_models:
-            return {
-                "status": "error",
-                "message": f"Недопустимая модель. Доступны: {', '.join(valid_models)}"
-            }
+        """Установить модель ChatGPT (любая непустая модель OpenAI)."""
+        model = str(model or "").strip()
+        if not model:
+            return {"status": "error", "message": "Пустое имя модели"}
 
         self.model = model
         self.logger.info(f"Модель ChatGPT изменена на {model}")
@@ -275,9 +368,10 @@ class ChatGPTIntegration:
 
     def get_status(self) -> Dict:
         """Получить статус интеграции."""
+        self.refresh_config()
         return {
             "status": "ok",
-            "configured": self.client is not None and bool(self.api_key),
+            "configured": bool(self.api_key and self.client is not None),
             "model": self.model,
             "history_count": len(self.conversation_history),
             "max_history": self.max_history

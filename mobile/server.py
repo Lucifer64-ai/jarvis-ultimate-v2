@@ -47,8 +47,9 @@ class MobileServer:
 
     def _setup_routes(self):
         """Настройка маршрутов."""
-        self.app.router.add_post("/api/auth/login", self.handle_login)
-        self.app.router.add_post("/api/auth/register", self.handle_register)
+        # Прямой вход по логину/паролю отключён: только QR + Steam Guard на ПК.
+        self.app.router.add_post("/api/auth/login", self.handle_auth_disabled)
+        self.app.router.add_post("/api/auth/register", self.handle_auth_disabled)
         self.app.router.add_get("/api/status", self.handle_status)
         self.app.router.add_post("/api/command", self.handle_command)
         self.app.router.add_get("/api/system", self.handle_system_info)
@@ -60,62 +61,69 @@ class MobileServer:
         self.app.router.add_post("/api/notify", self.handle_notify)
         self.app.router.add_get("/ws", self.websocket_handler)
 
-    def _verify_token(self, request) -> Optional[str]:
-        """Проверка токена авторизации: API-токен или токен устройства."""
-        auth = request.headers.get("Authorization", "")
-        token = None
-        if auth.startswith("Bearer "):
-            token = auth[7:]
-        if not token:
-            token = request.query.get("token")
+    def _device_from_token(self, token: Optional[str]) -> Optional[str]:
+        """Проверка доверенного токена устройства (выдан после QR + Steam Guard)."""
         if not token:
             return None
-        if token in self.tokens:
-            return self.tokens[token].get("username") or self.tokens[token].get("device") or "device"
         ws = getattr(self.brain, "ws_server", None)
         if ws is not None and hasattr(ws, "validate_device_token"):
             dev = ws.validate_device_token(token)
             if dev:
                 return dev.get("device_name", "device")
-        qr = getattr(self.brain, "qr_connection", None)
-        if qr is not None:
-            res = qr.validate_token(token)
-            if res.get("status") == "ok":
-                return res.get("device_name", "device")
         return None
 
-    async def handle_login(self, request):
-        """Авторизация."""
-        data = await request.json()
-        username = data.get("username")
-        password = data.get("password")
+    def _verify_token(self, request) -> Optional[str]:
+        """Доступ к HTTP API только по доверенному токену устройства.
 
-        password_hash = hashlib.sha256(password.encode()).hexdigest()
+        Одноразовый QR-токен и старые логин/пароль-токены не принимаются:
+        иначе можно было бы обойти подтверждение подключения на ПК.
+        """
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.startswith("Bearer ") else None
+        if not token:
+            token = str(request.query.get("token") or "").strip() or None
+        return self._device_from_token(token)
 
-        token = secrets.token_hex(32)
-        self.tokens[token] = {
-            "username": username,
-            "created": datetime.now().isoformat(),
-            "expires": (datetime.now() + timedelta(days=30)).isoformat()
-        }
-        self._save_tokens()
+    async def handle_auth_disabled(self, request):
+        """Прямой вход по логину/паролю отключён (только QR + Steam Guard)."""
+        return web.json_response(
+            {"error": "Подключение только по QR-коду с подтверждением на ПК JARVIS (Steam Guard)"},
+            status=403,
+        )
 
-        return web.json_response({"token": token, "username": username})
+    def _smart_home_devices(self) -> Dict:
+        """Устройства умного дома из объекта SmartHome (или legacy-словаря)."""
+        sh = getattr(self.brain, "smart_home", None)
+        if sh is None:
+            return {}
+        if isinstance(sh, dict):
+            return sh
+        try:
+            if hasattr(sh, "get_devices"):
+                data = sh.get_devices()
+                if isinstance(data, dict):
+                    devices = data.get("devices")
+                    return devices if isinstance(devices, dict) else {}
+        except Exception:
+            pass
+        return {}
 
-    async def handle_register(self, request):
-        """Регистрация нового устройства."""
-        data = await request.json()
-        device_name = data.get("device_name")
-
-        token = secrets.token_hex(32)
-        self.tokens[token] = {
-            "device": device_name,
-            "created": datetime.now().isoformat(),
-            "type": "device"
-        }
-        self._save_tokens()
-
-        return web.json_response({"token": token, "device": device_name})
+    @staticmethod
+    def _normalize_devices(devices) -> list:
+        out = []
+        if isinstance(devices, dict):
+            for entity_id, info in devices.items():
+                item = {"entity_id": entity_id}
+                if isinstance(info, dict):
+                    for key in ("state", "attributes", "source", "last_changed"):
+                        if key in info:
+                            item[key] = info[key]
+                else:
+                    item["state"] = info
+                out.append(item)
+        elif isinstance(devices, list):
+            out = devices
+        return out
 
     async def handle_status(self, request):
         """Статус JARVIS."""
@@ -204,12 +212,17 @@ class MobileServer:
         if not user:
             return web.json_response({"error": "Unauthorized"}, status=401)
 
-        if hasattr(self.brain, "smart_home") and "home_assistant" in self.brain.smart_home:
-            ha = self.brain.smart_home["home_assistant"]
+        sh = getattr(self.brain, "smart_home", None)
+        if isinstance(sh, dict) and "home_assistant" in sh:
+            ha = sh["home_assistant"]
             devices = await ha.get_states()
             return web.json_response({"devices": devices})
 
-        return web.json_response({"devices": [], "message": "Home Assistant не подключен"})
+        devices = self._normalize_devices(self._smart_home_devices())
+        return web.json_response({
+            "devices": devices,
+            "message": "" if devices else "Home Assistant не подключен",
+        })
 
     async def handle_device_control(self, request):
         """Управление устройством."""
@@ -220,21 +233,28 @@ class MobileServer:
         data = await request.json()
         entity_id = data.get("entity_id")
         action = data.get("action")
+        if not entity_id or action not in ("on", "off", "toggle"):
+            return web.json_response({"error": "Unknown action"}, status=400)
 
-        if hasattr(self.brain, "smart_home") and "home_assistant" in self.brain.smart_home:
-            ha = self.brain.smart_home["home_assistant"]
-            domain = entity_id.split(".")[0]
-
-            if action == "on":
-                result = await ha.call_service(domain, "turn_on", entity_id)
-            elif action == "off":
-                result = await ha.call_service(domain, "turn_off", entity_id)
-            elif action == "toggle":
-                result = await ha.call_service(domain, "toggle", entity_id)
-            else:
-                return web.json_response({"error": "Unknown action"}, status=400)
-
+        sh = getattr(self.brain, "smart_home", None)
+        if isinstance(sh, dict) and "home_assistant" in sh:
+            ha = sh["home_assistant"]
+            domain = str(entity_id).split(".")[0]
+            service = {"on": "turn_on", "off": "turn_off", "toggle": "toggle"}[action]
+            result = await ha.call_service(domain, service, entity_id)
             return web.json_response(result)
+
+        if sh is not None and hasattr(sh, "turn_on"):
+            try:
+                if action == "on":
+                    result = sh.turn_on(entity_id)
+                elif action == "off":
+                    result = sh.turn_off(entity_id)
+                else:
+                    result = sh.toggle(entity_id)
+                return web.json_response(result if isinstance(result, dict) else {"result": result})
+            except Exception as e:
+                return web.json_response({"error": str(e)}, status=500)
 
         return web.json_response({"error": "Home Assistant not connected"}, status=503)
 
@@ -244,13 +264,22 @@ class MobileServer:
         if not user:
             return web.json_response({"error": "Unauthorized"}, status=401)
 
-        if hasattr(self.brain, "smart_home") and "home_assistant" in self.brain.smart_home:
-            ha = self.brain.smart_home["home_assistant"]
+        sh = getattr(self.brain, "smart_home", None)
+        if isinstance(sh, dict) and "home_assistant" in sh:
+            ha = sh["home_assistant"]
             states = await ha.get_states()
-            sensors = [s for s in states if s["entity_id"].startswith("sensor.")]
+            sensors = [
+                s for s in states
+                if isinstance(s, dict) and str(s.get("entity_id", "")).startswith("sensor.")
+            ]
             return web.json_response({"sensors": sensors})
 
-        return web.json_response({"sensors": []})
+        devices = self._normalize_devices(self._smart_home_devices())
+        sensors = [
+            d for d in devices
+            if isinstance(d, dict) and str(d.get("entity_id", "")).startswith("sensor.")
+        ]
+        return web.json_response({"sensors": sensors})
 
     async def _broadcast_push(self, message: dict):
         """Отправить событие всем подключённым мобильным WebSocket-клиентам."""
@@ -329,14 +358,7 @@ class MobileServer:
         return ws
 
     def _check_token_value(self, token: Optional[str]) -> bool:
-        if not token:
-            return False
-        if token in self.tokens:
-            return True
-        ws = getattr(self.brain, "ws_server", None)
-        if ws is not None and hasattr(ws, "validate_device_token"):
-            return ws.validate_device_token(token) is not None
-        return False
+        return self._device_from_token(token) is not None
 
     def push_notification(self, title: str, message: str, kind: str = "info", data: Optional[Dict] = None) -> Dict:
         """Метод-дублёр, чтобы brain.ws_server = MobileServer тоже работал."""
@@ -359,16 +381,22 @@ class MobileServer:
             self._loop = asyncio.get_running_loop()
             runner = web.AppRunner(self.app)
             await runner.setup()
-            site = web.TCPSite(runner, self.host, self.port)
-            await site.start()
-            self.brain.logger.info(f"Mobile API сервер запущен на {self.host}:{self.port}")
             try:
+                site = web.TCPSite(runner, self.host, self.port)
+                await site.start()
+                self.brain.logger.info(f"Mobile API сервер запущен на {self.host}:{self.port}")
                 while True:
                     await asyncio.sleep(3600)
             finally:
                 await runner.cleanup()
 
-        asyncio.run(_serve())
+        try:
+            asyncio.run(_serve())
+        except Exception as e:
+            try:
+                self.brain.logger.error(f"Mobile API сервер не запущен: {e}")
+            except Exception:
+                pass
 
     def start_async(self):
         """Запуск в отдельном потоке (без сигналов main-thread)."""

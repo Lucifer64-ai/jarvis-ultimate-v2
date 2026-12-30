@@ -20,6 +20,21 @@ class NewsModule:
         self.cache = {}
         self.cache_timeout = 900  # 15 минут
 
+    @property
+    def api_key(self) -> str:
+        """Ключ читается динамически, чтобы смена в настройках применялась без перезапуска."""
+        try:
+            env_val = self.brain.config.get_env("NEWS_API_KEY")
+        except Exception:
+            env_val = None
+        if isinstance(env_val, str):
+            return env_val.strip()
+        return str(getattr(self, "_api_key", "") or "").strip()
+
+    @api_key.setter
+    def api_key(self, value):
+        self._api_key = str(value or "").strip()
+
     def get_top_headlines(self, country: str = "ru", category: str = "general", page_size: int = 5) -> Dict:
         """Получить главные новости."""
         if not self.api_key:

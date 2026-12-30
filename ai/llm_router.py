@@ -38,6 +38,35 @@ class LLMRouter:
 
         # Инициализация
         self._init_modules()
+        self._apply_config_mode()
+
+    def _apply_config_mode(self):
+        """Применить сохранённый в config.json провайдер ИИ (ai.provider)."""
+        try:
+            provider = str(self.brain.config.get("ai.provider", "auto") or "auto").strip().lower()
+        except Exception:
+            provider = "auto"
+        mapping = {
+            "local": "local",
+            "openai": "openai",
+            "ollama": "ollama",
+            "auto": "auto",
+            "llama_cpp": "llama_cpp",
+        }
+        self.mode = mapping.get(provider, "auto")
+        for name in ("openai", "ollama", "llama_cpp"):
+            mod = getattr(self, name, None)
+            refresh = getattr(mod, "refresh_config", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except Exception:
+                    pass
+
+    def refresh_config(self):
+        """Перечитать настройки провайдеров (вызывается из окна настроек)."""
+        self._apply_config_mode()
+        return {"status": "ok", "mode": self.mode}
 
     def _init_modules(self):
         """Инициализация модулей LLM."""
@@ -81,14 +110,13 @@ class LLMRouter:
         if self._network_cached is not None and (now - self._network_cache_time) < self._network_cache_ttl:
             return self._network_cached
 
-        # Проверяем DNS и TCP соединение к известному хосту (Google DNS)
+        # Проверяем TCP соединение к известному хосту (Google DNS)
         result = False
+        sock = None
         try:
-            # Пытаемся разрешить и подключиться к 8.8.8.8:53 (DNS)
-            socket.setdefaulttimeout(3)
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(3)
             sock.connect(("8.8.8.8", 53))
-            sock.close()
             result = True
         except Exception:
             try:
@@ -97,6 +125,12 @@ class LLMRouter:
                 result = True
             except Exception:
                 result = False
+        finally:
+            try:
+                if sock is not None:
+                    sock.close()
+            except Exception:
+                pass
 
         self._network_cached = result
         self._network_cache_time = now
@@ -113,48 +147,49 @@ class LLMRouter:
 
         # Принудительный режим openai
         if self.mode == "openai":
-            if self.openai and self._check_openai_key():
-                return self.openai.chat(message, context)
-            return {"status": "error", "message": "OpenAI недоступен (режим принудительно открыт)"}
+            if not (self.openai and self._check_openai_key()):
+                return {"status": "error", "message": "OpenAI недоступен: не задан API-ключ"}
+            self.current_provider = "openai"
+            return self.openai.chat(message, context)
 
         # Принудительный режим ollama
         if self.mode == "ollama":
-            if self.ollama and self.ollama.is_available:
-                return self.ollama.chat(message, context)
-            return {"status": "error", "message": "Ollama недоступен (режим принудительно открыт)"}
+            if not (self.ollama and self.ollama.is_available):
+                return {"status": "error", "message": "Ollama недоступен (режим принудительно открыт)"}
+            self.current_provider = "ollama"
+            return self.ollama.chat(message, context)
 
         # Принудительный режим llama.cpp
-        if self.mode in ("llama_cpp", "local"):
-            if self.llama_cpp and self.llama_cpp.is_ready():
-                self.current_provider = "llama_cpp"
-                return self.llama_cpp.chat(message, context)
-            if self.mode == "llama_cpp":
+        if self.mode == "llama_cpp":
+            if not (self.llama_cpp and self.llama_cpp.is_ready()):
                 return {"status": "error", "message": "llama.cpp модель не загружена (укажите model_path в конфиге)"}
-            # local: дальше пробуем Ollama
-
-        # auto / local: локальные LLM первыми, интернет не требуется
-        if self.llama_cpp and self.llama_cpp.is_ready():
             self.current_provider = "llama_cpp"
-            result = self.llama_cpp.chat(message, context)
-            if result.get("status") == "ok":
-                self.logger.info("LLM: используется llama.cpp (локально)")
-                return result
-            self.logger.warning(f"llama.cpp ошибка: {result.get('message')}, переход на Ollama")
+            return self.llama_cpp.chat(message, context)
 
-        if self.ollama and self.ollama.is_available:
-            self.current_provider = "ollama"
-            result = self.ollama.chat(message, context)
-            if result.get("status") == "ok":
-                self.logger.info("LLM: используется Ollama (локально)")
+        # local: только локальные провайдеры (llama.cpp -> Ollama), облако не используется
+        if self.mode == "local":
+            result = (
+                self._try_llama(message, context)
+                or self._try_ollama(message, context)
+            )
+            if result:
                 return result
-            self.logger.warning(f"Ollama ошибка: {result.get('message')}")
+            return {
+                "status": "error",
+                "message": (
+                    "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
+                    "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
+                ),
+            }
 
-        # Опционально: OpenAI, только если пользователь сам задал ключ
-        if self.openai and self._check_openai_key():
-            self.current_provider = "openai"
-            result = self.openai.chat(message, context)
-            if result.get("status") == "ok":
-                return result
+        # auto: локальные LLM первыми, OpenAI — только если пользователь задал ключ
+        result = (
+            self._try_llama(message, context)
+            or self._try_ollama(message, context)
+            or self._try_openai(message, context)
+        )
+        if result:
+            return result
 
         return {
             "status": "error",
@@ -164,10 +199,49 @@ class LLMRouter:
             ),
         }
 
+    def _try_llama(self, message: str, context: str) -> Optional[Dict]:
+        if not (self.llama_cpp and self.llama_cpp.is_ready()):
+            return None
+        self.current_provider = "llama_cpp"
+        result = self.llama_cpp.chat(message, context)
+        if result.get("status") == "ok":
+            self.logger.info("LLM: используется llama.cpp (локально)")
+            return result
+        self.logger.warning(f"llama.cpp ошибка: {result.get('message')}")
+        return None
+
+    def _try_ollama(self, message: str, context: str) -> Optional[Dict]:
+        if not (self.ollama and getattr(self.ollama, "is_available", False)):
+            return None
+        self.current_provider = "ollama"
+        result = self.ollama.chat(message, context)
+        if result.get("status") == "ok":
+            self.logger.info("LLM: используется Ollama (локально)")
+            return result
+        self.logger.warning(f"Ollama ошибка: {result.get('message')}")
+        return None
+
+    def _try_openai(self, message: str, context: str) -> Optional[Dict]:
+        if not (self.openai and self._check_openai_key()):
+            return None
+        self.current_provider = "openai"
+        result = self.openai.chat(message, context)
+        if result.get("status") == "ok":
+            return result
+        self.logger.warning(f"OpenAI ошибка: {result.get('message')}")
+        return None
+
     def _check_openai_key(self) -> bool:
-        """Проверка наличия OpenAI API ключа."""
-        api_key = os.getenv("OPENAI_API_KEY", "")
-        return bool(api_key and api_key != "your_api_key_here")
+        """Проверка наличия OpenAI API ключа (окружение/.env или config.json)."""
+        api_key = str(os.getenv("OPENAI_API_KEY", "") or "").strip()
+        if not api_key:
+            try:
+                api_key = str(self.brain.config.get("ai.api_key", "") or "").strip()
+            except Exception:
+                api_key = ""
+        if api_key in ("your_api_key_here", "your_openai_api_key_here"):
+            return False
+        return bool(api_key)
 
     def set_mode(self, mode: str) -> Dict:
         """Установка режима работы."""
@@ -188,8 +262,19 @@ class LLMRouter:
             "mode": mode
         }
 
+    def _refresh_modules(self):
+        """Обновить модель/промпт у провайдеров перед отдачей статуса."""
+        for mod in (getattr(self, "openai", None), getattr(self, "ollama", None)):
+            refresh = getattr(mod, "refresh_config", None)
+            if callable(refresh):
+                try:
+                    refresh()
+                except Exception:
+                    pass
+
     def get_status(self) -> Dict:
         """Получение статуса системы."""
+        self._refresh_modules()
         return {
             "status": "ok",
             "mode": self.mode,
@@ -214,6 +299,7 @@ class LLMRouter:
 
     def list_providers(self) -> Dict:
         """Список доступных провайдеров."""
+        self._refresh_modules()
         providers = []
 
         if self.openai and self._check_openai_key():

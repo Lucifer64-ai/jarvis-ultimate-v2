@@ -132,12 +132,23 @@ class VoiceSpeaker:
             val = str(name_or_path or "").strip()
             if val.startswith("silero:"):
                 spk = val.split(":", 1)[1].strip() or "aidar"
+                if self.engine_name == "silero" and getattr(self.engine, "speaker", None) == spk:
+                    self.primary_engine = "silero"
+                    self._init_error = None
+                    try:
+                        self.brain.config.set("tts.primary_engine", "silero")
+                        self.brain.config.set("tts.silero.speaker", spk)
+                        self.brain.config.save()
+                    except Exception:
+                        pass
+                    return {"status": "ok", "message": f"Голос Silero: {spk}"}
                 from voice.silero_tts import SileroTTS
                 new_engine = SileroTTS(self.brain, speaker=spk)
                 if not new_engine.is_available():
                     return {"status": "error", "message": "Модель Silero TTS не найдена"}
                 self.engine = new_engine
                 self.engine_name = "silero"
+                self.primary_engine = "silero"
                 self._init_error = None
                 try:
                     self.brain.config.set("tts.primary_engine", "silero")
@@ -161,11 +172,23 @@ class VoiceSpeaker:
                     target = p
             if target is None:
                 return {"status": "error", "message": f"Голос не найден: {name_or_path}"}
+            cur_path = getattr(self.engine, "model_path", "") if self.engine_name == "piper" else ""
+            if cur_path and _P(cur_path).name == target.name:
+                self.primary_engine = "piper"
+                self._init_error = None
+                try:
+                    self.brain.config.set("tts.primary_engine", "piper")
+                    self.brain.config.set("tts.piper.model_path", f"models/tts/{target.name}")
+                    self.brain.config.save()
+                except Exception:
+                    pass
+                return {"status": "ok", "message": f"Голос: {target.name}"}
             new_engine = PiperTTS(self.brain, model_path=str(target))
             if not new_engine.is_available():
                 return {"status": "error", "message": "Не удалось загрузить выбранный голос"}
             self.engine = new_engine
             self.engine_name = "piper"
+            self.primary_engine = "piper"
             self._init_error = None
             try:
                 self.brain.config.set("tts.primary_engine", "piper")

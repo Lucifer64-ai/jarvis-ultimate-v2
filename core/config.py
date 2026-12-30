@@ -59,12 +59,53 @@ def _resolve_config_path(config_file: str) -> Path:
     return candidate
 
 
+def _load_env_files(config_path: Optional[Path] = None) -> None:
+    """Загрузить .env из рабочего каталога приложения, рядом с конфигом и в корне проекта.
+
+    В установленной сборке окно настроек сохраняет ключи в
+    ``%LOCALAPPDATA%\\JARVIS Ultimate\\.env``, поэтому недостаточно
+    полагаться на автопоиск python-dotenv рядом с модулем/в cwd.
+    """
+    candidates = []
+    try:
+        from core.paths import app_home
+        candidates.append(app_home() / ".env")
+    except Exception:
+        pass
+    try:
+        if config_path is not None:
+            candidates.append(Path(config_path).resolve().parent / ".env")
+    except Exception:
+        pass
+    try:
+        candidates.append(Path.cwd() / ".env")
+    except Exception:
+        pass
+    try:
+        candidates.append(_project_root() / ".env")
+    except Exception:
+        pass
+
+    seen = set()
+    for candidate in candidates:
+        try:
+            if not candidate.is_file():
+                continue
+            resolved = str(candidate.resolve())
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            load_dotenv(dotenv_path=resolved, override=False)
+        except Exception:
+            continue
+
+
 class Config:
     """Менеджер конфигурации с поддержкой .env файлов."""
 
     def __init__(self, config_file: str = "config.json"):
-        load_dotenv()
         self.config_file = _resolve_config_path(config_file)
+        _load_env_files(self.config_file)
         self.config = self._load_config()
 
     def _load_config(self) -> dict:

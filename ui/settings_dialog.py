@@ -163,7 +163,9 @@ class SettingsDialog(QDialog):
         self.ai_api_key.setPlaceholderText("Необязательно: используется для OpenAI API")
         af.addRow("API-ключ OpenAI:", self.ai_api_key)
 
-        self.ai_model = QLineEdit(str(self._cfg("ai.model", "gpt-4o-mini") or "gpt-4o-mini"))
+        self.ai_model = QLineEdit(str(
+            self._cfg("ai.model", "") or self._env_vals.get("OPENAI_MODEL", "") or "gpt-4o-mini"
+        ))
         self.ai_model.setPlaceholderText("gpt-4o-mini")
         self.key_fields["OPENAI_MODEL"] = (self.ai_model, False, "Модель OpenAI")
         af.addRow("Модель OpenAI:", self.ai_model)
@@ -217,8 +219,9 @@ class SettingsDialog(QDialog):
         af.addRow("Температура:", self.temperature)
 
         ai_hint = QLabel(
-            "Локальная LLM работает офлайн через llama.cpp. Изменения модели/контекста "
-            "применятся при следующем запуске JARVIS (или после выгрузки модели)."
+            "Локальная LLM работает офлайн через llama.cpp. Промпт, температура и лимит "
+            "токенов применяются сразу; смена модели/контекста/потоков перезагрузит "
+            "модель при следующем запросе."
         )
         ai_hint.setWordWrap(True)
         ai_hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
@@ -523,20 +526,24 @@ class SettingsDialog(QDialog):
         sp = getattr(self.brain, "voice_speaker", None)
         if sp is None:
             return
-        engine = self.tts_engine.currentData()
+        engine = self.tts_engine.currentData() or "silero"
         if engine == "silero":
             spk = self.silero_speaker.currentData() or "aidar"
             res = sp.set_voice(f"silero:{spk}")
         else:
             name = self.piper_voice.currentData()
+            if not name:
+                try:
+                    voices = sp.available_voices() if hasattr(sp, "available_voices") else []
+                except Exception:
+                    voices = []
+                if voices:
+                    name = voices[0].name
             if name:
                 res = sp.set_voice(f"piper:{name}")
             else:
-                try:
-                    self.brain.config.set("tts.primary_engine", "piper")
-                    self.brain.config.save()
-                except Exception:
-                    pass
+                if getattr(sp, "engine_name", None) != "piper":
+                    raise RuntimeError("Голоса Piper не найдены в models/tts")
                 res = {"status": "ok"}
         if isinstance(res, dict) and res.get("status") == "error":
             raise RuntimeError(res.get("message", "ошибка"))
@@ -633,106 +640,144 @@ class SettingsDialog(QDialog):
         return value
 
     def _save_env(self):
-        if self.env_path is None:
-            return
         new_vals = {}
-        for key, (edit, _secret, _label) in self.key_fields.items():
+        for key, (edit, _secret, _label) in getattr(self, "key_fields", {}).items():
             new_vals[key] = edit.text().strip()
-        existing_lines = []
-        written = set()
-        try:
-            if self.env_path.is_file():
-                for line in self.env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    stripped = line.strip()
-                    if stripped and not stripped.startswith("#") and "=" in stripped:
-                        k = stripped.split("=", 1)[0].strip()
-                        if k in new_vals:
-                            if k not in written:
-                                existing_lines.append(f"{k}={self._env_quote(new_vals[k])}")
-                                written.add(k)
-                            continue
-                    existing_lines.append(line)
-        except Exception:
+        error = None
+        if self.env_path is not None:
             existing_lines = []
-        for k, v in new_vals.items():
-            if k not in written:
-                existing_lines.append(f"{k}={self._env_quote(v)}")
-        try:
-            self.env_path.parent.mkdir(parents=True, exist_ok=True)
-            self.env_path.write_text("\n".join(existing_lines).rstrip() + "\n", encoding="utf-8")
-        except Exception as e:
-            raise RuntimeError(f"Не удалось сохранить .env: {e}")
-        # Применить в текущем процессе
+            written = set()
+            try:
+                if self.env_path.is_file():
+                    for line in self.env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                        stripped = line.strip()
+                        if stripped and not stripped.startswith("#") and "=" in stripped:
+                            k = stripped.split("=", 1)[0].strip()
+                            if k in new_vals:
+                                if k not in written:
+                                    existing_lines.append(f"{k}={self._env_quote(new_vals[k])}")
+                                    written.add(k)
+                                continue
+                        existing_lines.append(line)
+            except Exception:
+                existing_lines = []
+            for k, v in new_vals.items():
+                if k not in written:
+                    existing_lines.append(f"{k}={self._env_quote(v)}")
+            try:
+                self.env_path.parent.mkdir(parents=True, exist_ok=True)
+                self.env_path.write_text("\n".join(existing_lines).rstrip() + "\n", encoding="utf-8")
+            except Exception as e:
+                error = e
+        # Применить в текущем процессе (даже если запись .env не удалась)
         for k, v in new_vals.items():
             if v:
                 os.environ[k] = v
             else:
                 os.environ.pop(k, None)
+        if error is not None:
+            raise RuntimeError(f"Не удалось сохранить .env: {error}")
 
     def _save(self):
         cfg = self.brain.config
         try:
-            # Голос
+            th_text = self.n_threads.text().strip() or "auto"
+            if th_text.lower() == "auto":
+                th_value = "auto"
+            else:
+                try:
+                    th_value = int(th_text)
+                except ValueError:
+                    QMessageBox.warning(self, "Настройки", "Потоки CPU: введите число или auto.")
+                    return
+                if th_value < 1 or th_value > 256:
+                    QMessageBox.warning(self, "Настройки", "Потоки CPU должны быть от 1 до 256.")
+                    return
+
+            mic_val = self.mic_combo.currentData()
+            mic_index = None
+            if mic_val not in (None, "", "default"):
+                try:
+                    mic_index = int(mic_val)
+                except (TypeError, ValueError):
+                    mic_index = None
+
+            # Голос (ошибка Silero не мешает сохранить остальные настройки)
             try:
                 self._apply_voice_choice()
             except Exception as e:
                 QMessageBox.warning(self, "Голос", f"Не удалось применить голос: {e}")
-            cfg.set("voice.wake_word", self.wake_word.text().strip() or "джарвис")
-            cfg.set("voice.prompt", self.voice_prompt.toPlainText().strip())
 
-            # Микрофон
-            mic_val = self.mic_combo.currentData()
+            voice_prompt = self.voice_prompt.toPlainText().strip()
+            ai_prompt = self.ai_prompt.toPlainText().strip()
+            provider = self.ai_provider.currentData() or "local"
+            model = self.ai_model.text().strip() or "gpt-4o-mini"
+
+            cfg.set("voice.wake_word", self.wake_word.text().strip() or "джарвис")
+            cfg.set("voice.prompt", voice_prompt)
+            cfg.set("voice.microphone_index", mic_index if mic_index is not None else "default")
+
+            engine = self.tts_engine.currentData() or "silero"
+            cfg.set("tts.primary_engine", engine)
+            if engine == "silero":
+                cfg.set("tts.silero.speaker", self.silero_speaker.currentData() or "aidar")
+            else:
+                pname = self.piper_voice.currentData()
+                if pname:
+                    cfg.set("tts.piper.model_path", f"models/tts/{pname}")
+
+            # Микрофон: переключить работающий распознаватель
             vr = getattr(self.brain, "voice_recognizer", None)
             if vr is not None and hasattr(vr, "set_microphone"):
-                vr.set_microphone(None if mic_val in (None, "", "default") else int(mic_val))
+                res = vr.set_microphone(mic_index)
+                if isinstance(res, dict) and res.get("status") == "error":
+                    QMessageBox.warning(self, "Микрофон", res.get("message", "не удалось переключить микрофон"))
 
             # ИИ-модуль
-            cfg.set("ai.provider", self.ai_provider.currentData() or "local")
-            cfg.set("ai.model", self.ai_model.text().strip() or "gpt-4o-mini")
-            cfg.set("ai.system_prompt", self.ai_prompt.toPlainText().strip())
+            cfg.set("ai.provider", provider)
+            cfg.set("ai.model", model)
+            cfg.set("ai.system_prompt", ai_prompt)
+            cfg.set("ai.api_key", "")
             cfg.set("ai.llama_cpp.model_path", self.model_path.text().strip())
             cfg.set("ai.llama_cpp.cpu_only", bool(self.cpu_only.isChecked()))
             cfg.set("ai.llama_cpp.lazy_load", bool(self.lazy_load.isChecked()))
             cfg.set("ai.llama_cpp.n_ctx", int(self.n_ctx.value()))
-            th = self.n_threads.text().strip() or "auto"
-            cfg.set("ai.llama_cpp.n_threads", th if th.lower() == "auto" else int(th))
+            cfg.set("ai.llama_cpp.n_threads", th_value)
             cfg.set("ai.llama_cpp.max_tokens", int(self.max_tokens.value()))
             cfg.set("ai.llama_cpp.temperature", float(self.temperature.value()))
 
             # Подключение/безопасность
             cfg.set("mobile.require_approval", bool(self.require_approval.isChecked()))
-
             cfg.save()
-            self._save_env()
 
-            # Обновить работающий LLM-роутер (без перезагрузки модели)
+            env_error = None
             try:
-                lc = getattr(getattr(self.brain, "llm_router", None), "llama_cpp", None)
-                if lc is not None:
-                    lc.model_path = self.model_path.text().strip()
-                    lc.cpu_only = bool(self.cpu_only.isChecked())
-                    lc.lazy_load = bool(self.lazy_load.isChecked())
-                    lc.n_ctx = int(self.n_ctx.value())
-                    lc.max_tokens = int(self.max_tokens.value())
-                    lc.temperature = float(self.temperature.value())
-                    try:
-                        from ai.jarvis_persona import build_configured_system_prompt
-                        lc.system_prompt = build_configured_system_prompt(
-                            {"system_prompt": self.ai_prompt.toPlainText().strip()},
-                            self.voice_prompt.toPlainText().strip(),
-                        )
-                    except Exception:
-                        pass
-                    if th.lower() != "auto":
-                        try:
-                            lc.n_threads = int(th)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
+                self._save_env()
+            except Exception as e:
+                env_error = e
+
+            # Применить настройки к работающим модулям (промпты/ключи/провайдер/сервисы)
+            try:
+                from core.settings_hooks import apply_runtime_settings
+                apply_runtime_settings(self.brain)
+            except Exception as e:
+                if env_error is None:
+                    env_error = e
 
             self._set_autostart(bool(self.autostart.isChecked()))
             self._refresh_tunnel_status()
-            QMessageBox.information(self, "Настройки", "Настройки сохранены.")
+            if env_error is not None:
+                QMessageBox.warning(
+                    self, "Настройки",
+                    f"Настройки сохранены, но не всё применилось:\n{env_error}"
+                )
+            elif provider == "openai" and not os.environ.get("OPENAI_API_KEY", "").strip():
+                QMessageBox.information(
+                    self, "Настройки",
+                    "Настройки сохранены.\nПровайдер OpenAI выбран, но API-ключ не указан — "
+                    "облачные запросы не будут работать, пока ключ не добавлен."
+                )
+            else:
+                QMessageBox.information(self, "Настройки", "Настройки сохранены.")
         except Exception as e:
             QMessageBox.warning(self, "Ошибка сохранения", str(e))

@@ -20,6 +20,21 @@ class WeatherModule:
         self.cache = {}
         self.cache_timeout = 600  # 10 минут
 
+    @property
+    def api_key(self) -> str:
+        """Ключ читается динамически, чтобы смена в настройках применялась без перезапуска."""
+        try:
+            env_val = self.brain.config.get_env("OPENWEATHER_API_KEY")
+        except Exception:
+            env_val = None
+        if isinstance(env_val, str):
+            return env_val.strip()
+        return str(getattr(self, "_api_key", "") or "").strip()
+
+    @api_key.setter
+    def api_key(self, value):
+        self._api_key = str(value or "").strip()
+
     def get_weather(self, city: str = "Москва") -> Dict:
         """Получить текущую погоду."""
         if not self.api_key:

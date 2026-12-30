@@ -144,8 +144,12 @@ class TunnelManager:
             self._log("warning", "Туннель %s: URL не получен. Лог: %s", key, " | ".join(tail[-6:]))
             try:
                 proc.terminate()
+                proc.wait(timeout=2)
             except Exception:
-                pass
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
             return None
 
         with self._lock:
@@ -215,12 +219,13 @@ class TunnelManager:
         with self._lock:
             ws = self._urls.get("ws") if self._is_alive("ws") else None
             api = self._urls.get("api") if self._is_alive("api") else None
+            errors = dict(self._errors)
         return {
             "running": bool(ws),
             "host": ws.replace("https://", "").strip("/") if ws else None,
             "ws_url": ws.replace("https://", "wss://").rstrip("/") if ws else None,
             "api_url": api.rstrip("/") if api else None,
-            "errors": dict(self._errors),
+            "errors": errors,
         }
 
 

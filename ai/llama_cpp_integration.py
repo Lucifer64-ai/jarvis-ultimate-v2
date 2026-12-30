@@ -26,8 +26,9 @@ class LlamaCppIntegration:
         except Exception:
             voice_prompt = ""
         self.system_prompt = build_configured_system_prompt(ai_config, voice_prompt)
+        self._custom_prompt = bool(str(ai_config.get("system_prompt", "") or "").strip())
         self.model_path = llama_config.get("model_path", "") or ""
-        self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
+        self.model_dir = Path(llama_config.get("model_dir") or "models/llm")
         self.max_ram_gb = llama_config.get("max_ram_gb")
         self.cpu_only = bool(llama_config.get("cpu_only", False))
         self.lazy_load = bool(llama_config.get("lazy_load", True))
@@ -273,8 +274,9 @@ class LlamaCppIntegration:
     def is_ready(self) -> bool:
         if self.is_available and self.model is not None:
             return True
-        # Модель может быть ещё не загружена (lazy) — считаем готовой, если файл есть
-        if self.lazy_load and self.llama_installed and self._model_file():
+        # Модель может быть ещё не загружена (lazy или после смены настроек) —
+        # считаем готовой, если файл модели доступен; chat() загрузит её сам.
+        if self.llama_installed and self._model_file():
             return True
         return False
 
@@ -311,10 +313,106 @@ class LlamaCppIntegration:
             self.is_available = False
         return {"status": "ok", "message": "Локальная LLM выгружена из памяти"}
 
+    def _load_prompt_from_config(self) -> None:
+        """Обновить системный промпт из config.json (промт ИИ + стиль голосового модуля)."""
+        try:
+            ai_config = self.brain.config.get("ai", {}) or {}
+            voice_prompt = self.brain.config.get("voice.prompt", "")
+        except Exception:
+            ai_config, voice_prompt = {}, ""
+        self.system_prompt = build_configured_system_prompt(ai_config, voice_prompt)
+        self._custom_prompt = bool(str((ai_config or {}).get("system_prompt", "") or "").strip())
+
+    def apply_settings(self) -> Dict:
+        """Применить настройки ИИ-модуля на лету (без перезапуска приложения)."""
+        try:
+            ai_config = self.brain.config.get("ai", {}) or {}
+            llama_config = ai_config.get("llama_cpp", {}) or {}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+        old_model_path = self.model_path
+        old_n_ctx = self.n_ctx
+        old_cpu_only = self.cpu_only
+        old_threads_cfg = getattr(self, "_n_threads_cfg", None)
+        old_gpu_cfg = getattr(self, "_n_gpu_layers_cfg", None)
+        old_model_dir = self.model_dir
+
+        self._load_prompt_from_config()
+        if "model_path" in llama_config:
+            self.model_path = llama_config.get("model_path") or ""
+        if llama_config.get("model_dir"):
+            self.model_dir = Path(llama_config.get("model_dir"))
+        if "cpu_only" in llama_config:
+            self.cpu_only = bool(llama_config.get("cpu_only"))
+        if "lazy_load" in llama_config:
+            self.lazy_load = bool(llama_config.get("lazy_load"))
+        try:
+            self.n_ctx = int(llama_config.get("n_ctx", self.n_ctx))
+        except Exception:
+            pass
+        try:
+            self.temperature = float(llama_config.get("temperature", self.temperature))
+        except Exception:
+            pass
+        try:
+            self.max_tokens = int(llama_config.get("max_tokens", self.max_tokens))
+        except Exception:
+            pass
+
+        if "n_threads" in llama_config:
+            th = llama_config.get("n_threads")
+            if th != old_threads_cfg or self.model is None:
+                self._n_threads_cfg = th
+                if th in (None, "", "auto"):
+                    self.n_threads = "auto"
+                else:
+                    try:
+                        self.n_threads = int(th)
+                    except Exception:
+                        self.n_threads = "auto"
+        if "n_gpu_layers" in llama_config:
+            g = llama_config.get("n_gpu_layers")
+            if g != old_gpu_cfg or self.model is None:
+                self._n_gpu_layers_cfg = g
+                if g in (None, "", "auto"):
+                    self.n_gpu_layers = 0
+                else:
+                    try:
+                        self.n_gpu_layers = int(g)
+                    except Exception:
+                        self.n_gpu_layers = 0
+
+        load_changed = (
+            old_model_path != self.model_path
+            or old_n_ctx != self.n_ctx
+            or old_cpu_only != self.cpu_only
+            or old_threads_cfg != getattr(self, "_n_threads_cfg", None)
+            or old_gpu_cfg != getattr(self, "_n_gpu_layers_cfg", None)
+            or old_model_dir != self.model_dir
+        )
+        reloaded = False
+        if self.model is not None and load_changed:
+            # Путь/n_ctx/потоки задаются при загрузке — выгружаем модель;
+            # следующий запрос поднимет её уже с новыми параметрами.
+            self.unload()
+            reloaded = True
+        return {
+            "status": "ok",
+            "reloaded": reloaded,
+            "model_path": self.model_path,
+            "n_ctx": self.n_ctx,
+            "cpu_only": self.cpu_only,
+        }
+
+    def refresh_config(self) -> Dict:
+        return self.apply_settings()
+
     def _messages(self, message: str, context: str = "") -> List[Dict]:
-        messages: List[Dict] = [{"role": "system", "content": getattr(self, "system_prompt", None) or JARVIS_SYSTEM_PROMPT}]
-        # Few-shot примеры стиля общения (когда нет длинной истории)
-        if len(self.conversation_history) <= 2:
+        system_prompt = getattr(self, "system_prompt", None) or JARVIS_SYSTEM_PROMPT
+        messages: List[Dict] = [{"role": "system", "content": system_prompt}]
+        # Few-shot примеры стиля общения (когда нет длинной истории и не задан свой промпт)
+        if not getattr(self, "_custom_prompt", False) and len(self.conversation_history) <= 2:
             messages.extend(few_shot_messages())
         if context:
             messages.append({"role": "system", "content": f"Контекст: {context}"})
@@ -416,12 +514,13 @@ class LlamaCppIntegration:
             return None
 
     def _build_prompt(self, message: str, context: str = "") -> str:
+        system_prompt = getattr(self, "system_prompt", None) or JARVIS_SYSTEM_PROMPT
         history = "\n".join(
             f"{m['role'].upper()}: {m['content']}"
             for m in self.conversation_history[-10:]
         )
         return (
-            f"{JARVIS_SYSTEM_PROMPT}\n\n"
+            f"{system_prompt}\n\n"
             f"ИСТОРИЯ:\n{history}\n\n"
             f"КОНТЕКСТ: {context if context else 'Общий'}\n\n"
             f"ПОЛЬЗОВАТЕЛЬ: {message}\n"

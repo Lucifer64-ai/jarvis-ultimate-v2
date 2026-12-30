@@ -252,14 +252,23 @@ class QRDialog(QDialog):
         if isinstance(res, dict) and res.get("status") == "ok" and res.get("ws_url"):
             self._remote = res
             self.refresh()
+            if not res.get("api_url"):
+                self.hint.setText(
+                    "WebSocket-туннель активен, но API-туннель не поднялся — "
+                    "часть HTTP-функций (история задач) может быть недоступна."
+                )
         else:
             self._remote = None
+            try:
+                self.refresh()
+            except Exception:
+                pass
             errs = res.get("errors") if isinstance(res, dict) else None
             msg = "; ".join(str(v) for v in (errs or {}).values()) or "не удалось получить URL"
             self.info.setText(
                 "Не удалось создать интернет-туннель.\n"
                 f"{msg}\n"
-                "Проверьте интернет на ПК или используйте локальную сеть/Tailscale."
+                "Показан локальный QR (Wi-Fi/Tailscale). Проверьте интернет на ПК."
             )
             self.refresh_btn.setEnabled(True)
 
