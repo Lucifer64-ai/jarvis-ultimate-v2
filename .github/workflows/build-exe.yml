@@ -150,10 +150,11 @@ jobs:
           $env:JARVIS_HOME = $homeDir
           $env:QT_QPA_PLATFORM = "offscreen"
           $env:JARVIS_DIAG = "1"
+          $env:JARVIS_SMOKE_LLM = "1"
           $p = Start-Process -FilePath $exe -PassThru
           $startupLog = Join-Path $exeLogs "startup.log"
           $reached = $false
-          $deadline = (Get-Date).AddSeconds(240)
+          $deadline = (Get-Date).AddSeconds(360)
           while ((Get-Date) -lt $deadline) {
             $txt = ""
             if (Test-Path $startupLog) { $txt = (Get-Content $startupLog -Raw -ErrorAction SilentlyContinue) }
@@ -192,6 +193,16 @@ jobs:
               Write-Host "✅ Smoke: Silero TTS модель загружена"
             } else {
               Write-Host "❌ Smoke: Silero TTS не загрузилась / ошибка"
+              $reached = $false
+            }
+          }
+          if ($reached) {
+            $stxt = ""
+            if (Test-Path $startupLog) { $stxt = (Get-Content $startupLog -Raw -ErrorAction SilentlyContinue) }
+            if ($stxt -and ($stxt -match "llm smoke: ok")) {
+              Write-Host "✅ Smoke: локальная LLM (GGUF) загружена и ответила"
+            } else {
+              Write-Host "❌ Smoke: локальная LLM не прошла проверку загрузки/генерации"
               $reached = $false
             }
           }

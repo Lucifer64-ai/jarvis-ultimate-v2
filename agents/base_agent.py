@@ -38,8 +38,11 @@ class BaseAgent(ABC):
         # Инструменты агента
         self.toolbelt = create_agent_toolbelt(name, tool_names, tool_registry)
 
-        # RAG система агента
-        self.rag = create_agent_rag(name, rag_config, connector_manager)
+        # RAG система агента (не должна ломать создание агента при сбое chromadb)
+        try:
+            self.rag = create_agent_rag(name, rag_config, connector_manager)
+        except Exception:
+            self.rag = None
 
         # Ссылка на менеджер агентов (для меж-агентного взаимодействия)
         self.agent_manager = None
@@ -97,10 +100,14 @@ class BaseAgent(ABC):
 
     def ingest_documents(self, query: Optional[str] = None, top_k: int = 10) -> Dict:
         """Загрузить документы из коннекторов в RAG хранилище."""
+        if self.rag is None:
+            return {"status": "error", "message": "RAG система недоступна"}
         return self.rag.ingest_from_connectors(query=query, top_k=top_k)
 
     def get_rag_context(self, query: str) -> str:
         """Получить релевантный контекст из RAG."""
+        if self.rag is None:
+            return ""
         return self.rag.get_context_for_query(query)
 
     # === Подзадачи ===
@@ -208,7 +215,9 @@ class BaseAgent(ABC):
             "tasks_completed": len(self.task_history),
             "memory": self.memory.get_status(),
             "tools": self.toolbelt.get_status(),
-            "rag": self.rag.get_status()
+            "rag": self.rag.get_status() if self.rag is not None else {
+                "status": "error", "available": False, "error": "RAG система недоступна"
+            }
         }
 
 

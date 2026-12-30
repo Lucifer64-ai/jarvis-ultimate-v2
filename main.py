@@ -149,6 +149,33 @@ if os.environ.get("JARVIS_DIAG"):
         _log_stage("diag: scipy._lib._ccallback failed")
 
 
+def _run_llm_smoke(brain) -> bool:
+    """Диагностическая загрузка локальной GGUF-модели (JARVIS_SMOKE_LLM=1, для CI)."""
+    try:
+        router = getattr(brain, "llm_router", None)
+        lc = getattr(router, "llama_cpp", None) if router is not None else None
+        if lc is None:
+            _log_stage("llm smoke: llama_cpp module missing")
+            return False
+        _log_stage(f"llm smoke: loading {getattr(lc, 'model_path', '')}")
+        try:
+            lc.n_ctx = min(int(getattr(lc, "n_ctx", 2048) or 2048), 2048)
+        except Exception:
+            pass
+        try:
+            lc.max_tokens = 8
+        except Exception:
+            pass
+        result = lc.chat("Ответь одним словом: ок")
+        ok = (isinstance(result, dict) and result.get("status") == "ok"
+              and bool(str(result.get("message", "")).strip()))
+        _log_stage(f"llm smoke: {'ok' if ok else 'fail'} {str(result)[:200]}")
+        return ok
+    except Exception as e:
+        _log_stage(f"llm smoke: error {e!r}")
+        return False
+
+
 def _openai_api_key(brain) -> str:
     """Ключ OpenAI: .env (Config.openai_api_key) -> окружение -> config.json."""
     try:
@@ -283,6 +310,13 @@ def main():
         _append_log("crash.log", f"[JarvisBrain init]\n{tb}")
         _log_stage("FATAL: JarvisBrain init failed")
         sys.exit(1)
+
+    # Диагностика загрузки локальной LLM по запросу CI (обычный запуск не затронут)
+    if os.environ.get("JARVIS_SMOKE_LLM") == "1":
+        try:
+            _run_llm_smoke(brain)
+        except Exception as _e:
+            _log_stage(f"llm smoke: error {_e!r}")
 
     # Автообновление из GitHub (фоновая проверка)
     try:

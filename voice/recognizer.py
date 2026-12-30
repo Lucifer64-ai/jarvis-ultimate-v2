@@ -40,6 +40,8 @@ class VoiceRecognizer:
         self.audio_queue = queue.Queue()
         self.recording_thread: Optional[threading.Thread] = None
         self.recognition_thread: Optional[threading.Thread] = None
+        # Обработка распознанных фраз строго по очереди (без гонок потоков)
+        self._process_lock = threading.Lock()
 
         # Callbacks
         self.on_speech_detected: Optional[Callable[[str], None]] = None
@@ -346,9 +348,9 @@ class VoiceRecognizer:
                         if self._tts_busy():
                             continue
 
-                        # Обработка в отдельном потоке
+                        # Обработка в отдельном потоке (сериализовано по _process_lock)
                         self.recognition_thread = threading.Thread(
-                            target=self._process_audio,
+                            target=self._process_audio_locked,
                             args=(audio,),
                             daemon=True
                         )
@@ -364,6 +366,15 @@ class VoiceRecognizer:
         except Exception as e:
             self.logger.error(f"Ошибка в цикле прослушивания: {e}")
             self.is_listening = False
+
+    def _process_audio_locked(self, audio):
+        """Обработать аудио, не допуская параллельного выполнения двух распознаваний."""
+        lock = getattr(self, "_process_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._process_lock = lock
+        with lock:
+            self._process_audio(audio)
 
     def _process_audio(self, audio):
         """Обработка аудио и распознавание речи."""

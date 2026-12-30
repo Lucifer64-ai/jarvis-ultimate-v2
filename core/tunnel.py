@@ -19,7 +19,25 @@ import time
 from pathlib import Path
 from typing import Dict, Optional
 
-_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+_URL_RE = re.compile(r"https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.trycloudflare\.com", re.IGNORECASE)
+_RESERVED_TUNNEL_SUBDOMAINS = {"api", "www"}
+
+
+def extract_tunnel_url(line: str) -> Optional[str]:
+    """Извлечь публичный URL Quick Tunnel из строки лога cloudflared.
+
+    cloudflared также печатает служебный адрес https://api.trycloudflare.com,
+    который нельзя использовать как адрес туннеля — иначе QR-код и телефон
+    получают нерабочий URL и подключение падает с ошибкой WebSocket.
+    """
+    for match in _URL_RE.finditer(str(line or "")):
+        url = match.group(0).rstrip("/.").lower()
+        host = url.split("://", 1)[-1]
+        subdomain = host.split(".", 1)[0]
+        if not subdomain or subdomain in _RESERVED_TUNNEL_SUBDOMAINS:
+            continue
+        return url
+    return None
 
 
 def find_cloudflared() -> Optional[str]:
@@ -124,9 +142,9 @@ class TunnelManager:
                     tail.append(line.rstrip())
                     if len(tail) > 40:
                         tail.pop(0)
-                    m = _URL_RE.search(line)
-                    if m and found["url"] is None:
-                        found["url"] = m.group(0)
+                    url = extract_tunnel_url(line)
+                    if url and found["url"] is None:
+                        found["url"] = url
             except Exception:
                 pass
 

@@ -135,6 +135,18 @@ def _wanted(path: str) -> bool:
     return ext in UPDATE_EXTS
 
 
+def _exe_signature() -> str:
+    """Подпись текущего exe: меняется после установки новой версии/сборки."""
+    try:
+        if getattr(sys, "frozen", False):
+            exe = Path(sys.executable).resolve()
+            st = exe.stat()
+            return f"{exe}|{st.st_size}|{st.st_mtime_ns}"
+    except Exception:
+        pass
+    return "source"
+
+
 def _local_manifest() -> dict:
     try:
         return json.loads(manifest_path().read_text(encoding="utf-8"))
@@ -144,8 +156,10 @@ def _local_manifest() -> dict:
 
 def _save_manifest(data: dict) -> None:
     try:
+        payload = dict(data)
+        payload["exe_sig"] = _exe_signature()
         manifest_path().parent.mkdir(parents=True, exist_ok=True)
-        manifest_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest_path().write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
 
@@ -264,7 +278,16 @@ def install_overlay_path() -> Optional[Path]:
     """
     ov = overlay_dir()
     try:
-        if ov.is_dir() and any(ov.iterdir()):
+        if not ov.is_dir():
+            return None
+        # Overlay от предыдущей установки/сборки может перекрывать новый
+        # встроенный код старыми файлами (например, старый rag_system.py).
+        # После установки нового exe сбрасываем overlay и манифест.
+        manifest = _local_manifest()
+        if manifest.get("exe_sig") != _exe_signature():
+            reset_overlay()
+            return None
+        if any(ov.iterdir()):
             ov_str = str(ov)
             if ov_str not in sys.path:
                 sys.path.insert(0, ov_str)
