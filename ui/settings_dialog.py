@@ -8,7 +8,7 @@ import threading
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QLineEdit, QMessageBox, QPushButton, QSpinBox, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 
@@ -48,7 +48,18 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
         root.addWidget(tabs, stretch=1)
 
-        # ---------------- Голос и микрофон ----------------
+        # Общие поля API-ключей (сохраняются в .env рядом с config.json)
+        try:
+            from core.paths import app_home as _app_home
+            self.env_path = _app_home() / ".env"
+        except Exception:
+            self.env_path = None
+        self._env_vals = self._read_env()
+        self.key_fields = {}
+        self._syncing_openai = False
+
+        # ---------------- Звуковой модуль ----------------
+
         voice_tab = QWidget()
         vf = QFormLayout(voice_tab)
         vf.setSpacing(8)
@@ -89,6 +100,18 @@ class SettingsDialog(QDialog):
         self.wake_word = QLineEdit(str(self._cfg("voice.wake_word", "джарвис") or "джарвис"))
         vf.addRow("Слово-активация:", self.wake_word)
 
+        self.voice_api_key = QLineEdit(self._env_vals.get("OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", "")))
+        self.voice_api_key.setEchoMode(QLineEdit.Password)
+        self.voice_api_key.setPlaceholderText("Необязательно: ключ OpenAI для облачной TTS/Whisper")
+        self.key_fields["OPENAI_API_KEY"] = (self.voice_api_key, True, "OpenAI API Key")
+        vf.addRow("API-ключ (OpenAI, необязательно):", self.voice_api_key)
+
+        self.voice_prompt = QTextEdit()
+        self.voice_prompt.setMaximumHeight(80)
+        self.voice_prompt.setPlaceholderText("Например: говорить спокойно, по-британски сдержанно, кратко, обращаться «Сэр»")
+        self.voice_prompt.setPlainText(str(self._cfg("voice.prompt", "") or ""))
+        vf.addRow("Промт звукового модуля:", self.voice_prompt)
+
         self.mic_combo = QComboBox()
         self.mic_combo.addItem("По умолчанию (системный)", "default")
         vr = getattr(self.brain, "voice_recognizer", None)
@@ -118,12 +141,38 @@ class SettingsDialog(QDialog):
         vf.addRow("", self.mic_status)
         self.mic_test_result.connect(self._on_mic_result)
 
-        tabs.addTab(voice_tab, "Голос и микрофон")
+        tabs.addTab(voice_tab, "Звуковой модуль")
 
-        # ---------------- ИИ ----------------
+        # ---------------- ИИ-модуль ----------------
         ai_tab = QWidget()
         af = QFormLayout(ai_tab)
         af.setSpacing(8)
+
+        self.ai_provider = QComboBox()
+        self.ai_provider.addItem("Локальная LLM (llama.cpp, офлайн)", "local")
+        self.ai_provider.addItem("OpenAI API", "openai")
+        self.ai_provider.addItem("Ollama (локальный сервер)", "ollama")
+        cur_provider = str(self._cfg("ai.provider", "local") or "local").lower()
+        for i in range(self.ai_provider.count()):
+            if self.ai_provider.itemData(i) == cur_provider:
+                self.ai_provider.setCurrentIndex(i)
+        af.addRow("Провайдер ИИ:", self.ai_provider)
+
+        self.ai_api_key = QLineEdit(self._env_vals.get("OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", "")))
+        self.ai_api_key.setEchoMode(QLineEdit.Password)
+        self.ai_api_key.setPlaceholderText("Необязательно: используется для OpenAI API")
+        af.addRow("API-ключ OpenAI:", self.ai_api_key)
+
+        self.ai_model = QLineEdit(str(self._cfg("ai.model", "gpt-4o-mini") or "gpt-4o-mini"))
+        self.ai_model.setPlaceholderText("gpt-4o-mini")
+        self.key_fields["OPENAI_MODEL"] = (self.ai_model, False, "Модель OpenAI")
+        af.addRow("Модель OpenAI:", self.ai_model)
+
+        self.ai_prompt = QTextEdit()
+        self.ai_prompt.setMaximumHeight(110)
+        self.ai_prompt.setPlaceholderText("Например: Ты — Джарвис, вежливый британский дворецкий-инженер. Отвечай кратко и по делу, обращайся «Сэр».")
+        self.ai_prompt.setPlainText(str(self._cfg("ai.system_prompt", "") or ""))
+        af.addRow("Промт ИИ (характер/стиль):", self.ai_prompt)
 
         self.model_path = QLineEdit(str(self._cfg("ai.llama_cpp.model_path", "") or ""))
         af.addRow("Путь к GGUF-модели:", self.model_path)
@@ -174,7 +223,9 @@ class SettingsDialog(QDialog):
         ai_hint.setWordWrap(True)
         ai_hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
         af.addRow("", ai_hint)
-        tabs.addTab(ai_tab, "ИИ")
+        self.ai_api_key.textChanged.connect(lambda _t: self._sync_text(self.ai_api_key, self.voice_api_key))
+        self.voice_api_key.textChanged.connect(lambda _t: self._sync_text(self.voice_api_key, self.ai_api_key))
+        tabs.addTab(ai_tab, "ИИ-модуль")
 
         # ---------------- Подключение и безопасность ----------------
         conn_tab = QWidget()
@@ -229,29 +280,19 @@ class SettingsDialog(QDialog):
         cf.addStretch()
         tabs.addTab(conn_tab, "Подключение")
 
-        # ---------------- API ключи ----------------
+        # ---------------- Сервисы и API-ключи ----------------
         api_tab = QWidget()
         apif = QFormLayout(api_tab)
         apif.setSpacing(8)
 
-        try:
-            from core.paths import app_home as _app_home
-            self.env_path = _app_home() / ".env"
-        except Exception:
-            self.env_path = None
-        env_vals = self._read_env()
-
-        self.key_fields = {}
-        key_defs = [
-            ("OPENAI_API_KEY", "OpenAI API Key", True),
-            ("OPENAI_MODEL", "Модель OpenAI (например gpt-4o-mini)", False),
+        service_defs = [
             ("OPENWEATHER_API_KEY", "OpenWeather API Key (погода)", True),
             ("NEWS_API_KEY", "NewsAPI Key (новости)", True),
             ("HOME_ASSISTANT_URL", "Home Assistant URL", False),
             ("HOME_ASSISTANT_TOKEN", "Home Assistant Token", True),
         ]
-        for key, label, secret in key_defs:
-            edit = QLineEdit(env_vals.get(key, os.environ.get(key, "")))
+        for key, label, secret in service_defs:
+            edit = QLineEdit(self._env_vals.get(key, os.environ.get(key, "")))
             if secret:
                 edit.setEchoMode(QLineEdit.Password)
             self.key_fields[key] = (edit, secret, label)
@@ -275,7 +316,7 @@ class SettingsDialog(QDialog):
             env_label.setWordWrap(True)
             env_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
             apif.addRow("", env_label)
-        tabs.addTab(api_tab, "API ключи")
+        tabs.addTab(api_tab, "Сервисы и ключи")
 
         # ---------------- Система ----------------
         sys_tab = QWidget()
@@ -563,10 +604,24 @@ class SettingsDialog(QDialog):
             pass
         return values
 
+    def _sync_text(self, src: QLineEdit, dst: QLineEdit):
+        if getattr(self, "_syncing_openai", False):
+            return
+        self._syncing_openai = True
+        try:
+            if src.text() != dst.text():
+                dst.setText(src.text())
+        finally:
+            self._syncing_openai = False
+
     def _toggle_keys_visibility(self, checked: bool):
         for edit, secret, _label in getattr(self, "key_fields", {}).values():
             if secret:
                 edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        try:
+            self.ai_api_key.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        except Exception:
+            pass
 
     @staticmethod
     def _env_quote(value: str) -> str:
@@ -623,6 +678,7 @@ class SettingsDialog(QDialog):
             except Exception as e:
                 QMessageBox.warning(self, "Голос", f"Не удалось применить голос: {e}")
             cfg.set("voice.wake_word", self.wake_word.text().strip() or "джарвис")
+            cfg.set("voice.prompt", self.voice_prompt.toPlainText().strip())
 
             # Микрофон
             mic_val = self.mic_combo.currentData()
@@ -630,7 +686,10 @@ class SettingsDialog(QDialog):
             if vr is not None and hasattr(vr, "set_microphone"):
                 vr.set_microphone(None if mic_val in (None, "", "default") else int(mic_val))
 
-            # ИИ
+            # ИИ-модуль
+            cfg.set("ai.provider", self.ai_provider.currentData() or "local")
+            cfg.set("ai.model", self.ai_model.text().strip() or "gpt-4o-mini")
+            cfg.set("ai.system_prompt", self.ai_prompt.toPlainText().strip())
             cfg.set("ai.llama_cpp.model_path", self.model_path.text().strip())
             cfg.set("ai.llama_cpp.cpu_only", bool(self.cpu_only.isChecked()))
             cfg.set("ai.llama_cpp.lazy_load", bool(self.lazy_load.isChecked()))
@@ -656,6 +715,14 @@ class SettingsDialog(QDialog):
                     lc.n_ctx = int(self.n_ctx.value())
                     lc.max_tokens = int(self.max_tokens.value())
                     lc.temperature = float(self.temperature.value())
+                    try:
+                        from ai.jarvis_persona import build_configured_system_prompt
+                        lc.system_prompt = build_configured_system_prompt(
+                            {"system_prompt": self.ai_prompt.toPlainText().strip()},
+                            self.voice_prompt.toPlainText().strip(),
+                        )
+                    except Exception:
+                        pass
                     if th.lower() != "auto":
                         try:
                             lc.n_threads = int(th)

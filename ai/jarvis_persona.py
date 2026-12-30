@@ -85,6 +85,16 @@ def few_shot_messages() -> List[dict]:
     return [dict(m) for m in FEW_SHOT]
 
 
+def build_configured_system_prompt(ai_config: Optional[dict] = None, voice_prompt: Optional[str] = None) -> str:
+    """Системный промпт с учётом пользовательских настроек (ИИ + голосовой модуль)."""
+    custom = str((ai_config or {}).get("system_prompt", "") or "").strip()
+    base = custom if custom else build_system_prompt()
+    vp = str(voice_prompt or "").strip()
+    if vp:
+        base = f"{base}\n\nГолосовой стиль и подача: {vp}"
+    return base
+
+
 def phrase(key: str, **kwargs) -> str:
     """Получить фирменную реплику с подстановкой."""
     text = PHRASES.get(key, "")
@@ -107,4 +117,4 @@ def greeting_by_hour(hour: int) -> str:
     return phrase("greeting_night")
 
 
-__all__ = ["PHRASES", "FEW_SHOT", "build_system_prompt", "few_shot_messages", "phrase", "greeting_by_hour"]
+__all__ = ["PHRASES", "FEW_SHOT", "build_system_prompt", "build_configured_system_prompt", "few_shot_messages", "phrase", "greeting_by_hour"]

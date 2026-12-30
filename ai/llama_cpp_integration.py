@@ -7,7 +7,7 @@ JARVIS llama.cpp Integration
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from ai.jarvis_persona import build_system_prompt, few_shot_messages
+from ai.jarvis_persona import build_system_prompt, build_configured_system_prompt, few_shot_messages
 
 JARVIS_SYSTEM_PROMPT = build_system_prompt()
 
@@ -21,6 +21,11 @@ class LlamaCppIntegration:
 
         ai_config = brain.config.get("ai", {}) or {}
         llama_config = ai_config.get("llama_cpp", {}) or {}
+        try:
+            voice_prompt = brain.config.get("voice.prompt", "")
+        except Exception:
+            voice_prompt = ""
+        self.system_prompt = build_configured_system_prompt(ai_config, voice_prompt)
         self.model_path = llama_config.get("model_path", "") or ""
         self.model_dir = Path(llama_config.get("model_dir", "models/llm"))
         self.max_ram_gb = llama_config.get("max_ram_gb")
@@ -307,7 +312,7 @@ class LlamaCppIntegration:
         return {"status": "ok", "message": "Локальная LLM выгружена из памяти"}
 
     def _messages(self, message: str, context: str = "") -> List[Dict]:
-        messages: List[Dict] = [{"role": "system", "content": JARVIS_SYSTEM_PROMPT}]
+        messages: List[Dict] = [{"role": "system", "content": getattr(self, "system_prompt", None) or JARVIS_SYSTEM_PROMPT}]
         # Few-shot примеры стиля общения (когда нет длинной истории)
         if len(self.conversation_history) <= 2:
             messages.extend(few_shot_messages())
