@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, Alert,
-  ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator,
+  ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator, PermissionsAndroid,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Voice from '@react-native-voice/voice';
@@ -23,6 +23,12 @@ export default function HomeScreen({ navigation }) {
   const [isConnected, setIsConnected] = useState(connection.isConnected());
   const [events, setEvents] = useState([]);
   const scrollRef = useRef(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'android' && Platform.Version >= 33) {
+      PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = connection.addListener((ev) => {

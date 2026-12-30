@@ -671,7 +671,12 @@ class MainWindow(QMainWindow):
             pass
         approved = False
         try:
+            QApplication.beep()
+        except Exception:
+            pass
+        try:
             box = QMessageBox(self)
+            box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
             box.setIcon(QMessageBox.Question)
             box.setWindowTitle("JARVIS — подтверждение подключения")
             box.setText("Запрос на подключение нового устройства")
@@ -685,6 +690,8 @@ class MainWindow(QMainWindow):
             btn_yes = box.addButton("Разрешить", QMessageBox.AcceptRole)
             btn_no = box.addButton("Отклонить", QMessageBox.RejectRole)
             box.setDefaultButton(btn_no)
+            box.raise_()
+            box.activateWindow()
             box.exec_()
             approved = box.clickedButton() is btn_yes
         except Exception:

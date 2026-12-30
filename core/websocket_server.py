@@ -69,6 +69,7 @@ class JarvisWebSocketServer:
             "device_name": device_name,
             "created": datetime.now().isoformat(),
             "expires": (datetime.now() + timedelta(days=365)).isoformat(),
+            "approved": True,
         }
         self._save_devices()
         return token
@@ -188,6 +189,9 @@ class JarvisWebSocketServer:
             return None
         data = self.devices.get(token)
         if not data:
+            return None
+        # Старые токены, выданные до Steam Guard (без approved), не считаем доверенными
+        if not data.get("approved"):
             return None
         try:
             if datetime.now() > datetime.fromisoformat(data.get("expires", "2000-01-01T00:00:00")):
@@ -340,6 +344,10 @@ class JarvisWebSocketServer:
                             except Exception:
                                 pass
                             _addr = self.client_info.get(websocket, {}).get("address") or getattr(websocket, "remote_address", "")
+                            try:
+                                self.logger.info(f"🛡 Steam Guard: запрос подтверждения {device_name} ({_addr}), код {code}")
+                            except Exception:
+                                pass
                             approved = await self._request_device_approval(device_name, code, _addr)
                             if approved:
                                 self.logger.info(f"✅ Устройство подтверждено: {device_name} (код {code})")

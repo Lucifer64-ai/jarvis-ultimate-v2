@@ -352,6 +352,13 @@ class ChatWindow(QWidget):
         except Exception:
             pass
         try:
+            if self.brain is not None and getattr(self.brain, "logger", None) is not None:
+                self.brain.logger.info(
+                    f"🛡 Steam Guard: окно подтверждения {req.get('device_name')} (код {req.get('code')})"
+                )
+        except Exception:
+            pass
+        try:
             if self.tray is not None:
                 self.tray.showMessage(
                     "JARVIS — Steam Guard",
@@ -361,9 +368,14 @@ class ChatWindow(QWidget):
                 )
         except Exception:
             pass
+        try:
+            QApplication.beep()
+        except Exception:
+            pass
         approved = False
         try:
             box = QMessageBox(self)
+            box.setWindowFlags(box.windowFlags() | Qt.WindowStaysOnTopHint)
             box.setIcon(QMessageBox.Question)
             box.setWindowTitle("JARVIS — подтверждение подключения")
             box.setText("Запрос на подключение нового устройства")
@@ -377,6 +389,8 @@ class ChatWindow(QWidget):
             btn_yes = box.addButton("Разрешить", QMessageBox.AcceptRole)
             btn_no = box.addButton("Отклонить", QMessageBox.RejectRole)
             box.setDefaultButton(btn_no)
+            box.raise_()
+            box.activateWindow()
             box.exec_()
             approved = box.clickedButton() is btn_yes
         except Exception:

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, StyleSheet, Alert, TouchableOpacity,
   ScrollView, KeyboardAvoidingView, Platform, PermissionsAndroid, NativeModules,
@@ -11,6 +11,25 @@ import { colors, common, spacing } from '../theme';
 export default function QRScannerScreen({ navigation }) {
   const [qrDataText, setQrDataText] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [pendingCode, setPendingCode] = useState('');
+  const [guardError, setGuardError] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = connection.addListener((ev) => {
+      if (!ev) return;
+      if (ev.type === 'auth_pending') {
+        setPendingCode(ev.code || '');
+        setConnecting(true);
+        setGuardError('');
+      } else if (ev.type === 'auth_error' || ev.type === 'auth_denied') {
+        setGuardError(ev.message || 'Подключение отклонено на компьютере');
+      } else if (ev.type === 'connected') {
+        setPendingCode('');
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   const connectWithJsonText = async (rawText) => {
     let qrData;
@@ -38,6 +57,9 @@ export default function QRScannerScreen({ navigation }) {
       return;
     }
 
+    setConnecting(true);
+    setPendingCode('');
+    setGuardError('');
     try {
       const wsUrl = hasWsUrl ? qrData.ws_url : '';
       const apiUrl = typeof qrData.api_url === 'string' ? qrData.api_url : '';
@@ -52,15 +74,21 @@ export default function QRScannerScreen({ navigation }) {
       let connected = false;
       let connError = '';
       try {
+        // Всегда используем НОВЫЙ QR-токен — иначе старый device_token
+        // подключит устройство в обход Steam Guard-подтверждения.
         await connection.connect({
           ip: qrData.server_ip || '',
           port: String(qrData.server_port || ''),
           ws_url: wsUrl,
           api_url: apiUrl,
+          token: qrData.auth_token,
         });
         connected = true;
       } catch (e) {
         connError = (e && e.message) || 'Не удалось подключиться';
+      } finally {
+        setConnecting(false);
+        setPendingCode('');
       }
       const where = hasWsUrl ? 'через интернет-туннель' : `${qrData.server_ip}:${qrData.server_port}`;
       Alert.alert(
@@ -71,6 +99,8 @@ export default function QRScannerScreen({ navigation }) {
         [{ text: 'OK', onPress: () => { if (connected) navigation.goBack(); } }]
       );
     } catch (error) {
+      setConnecting(false);
+      setPendingCode('');
       Alert.alert('Ошибка', `Не удалось сохранить подключение: ${error.message}`);
     }
   };
@@ -100,6 +130,11 @@ export default function QRScannerScreen({ navigation }) {
         if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
           Alert.alert('Нет доступа к камере', 'Разрешите доступ к камере в настройках приложения');
           return;
+        }
+        if (Platform.Version >= 33) {
+          try {
+            await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+          } catch (e) { /* уведомления не критичны — код покажем на экране */ }
         }
       }
 
@@ -133,13 +168,27 @@ export default function QRScannerScreen({ navigation }) {
           </Text>
 
           <View style={common.card}>
+            {(connecting || pendingCode) ? (
+              <View style={styles.guardBox}>
+                <Text style={styles.guardTitle}>🛡 Steam Guard — подтверждение входа</Text>
+                {pendingCode ? (
+                  <Text style={styles.guardCode}>{pendingCode}</Text>
+                ) : (
+                  <Text style={styles.guardWait}>Ожидание запроса от JARVIS…</Text>
+                )}
+                <Text style={styles.guardHint}>
+                  Сверьте код с окном на компьютере JARVIS и нажмите «Разрешить» на ПК.
+                </Text>
+                {guardError ? <Text style={styles.guardError}>{guardError}</Text> : null}
+              </View>
+            ) : null}
             <TouchableOpacity
-              style={[common.button, scanning && { opacity: 0.6 }]}
+              style={[common.button, (scanning || connecting) && { opacity: 0.6 }]}
               onPress={scanWithCamera}
-              disabled={scanning}
+              disabled={scanning || connecting}
             >
               <Text style={common.buttonText}>
-                {scanning ? 'Сканирование...' : 'Сканировать QR камерой'}
+                {scanning ? 'Сканирование...' : connecting ? 'Ожидание подтверждения...' : 'Сканировать QR камерой'}
               </Text>
             </TouchableOpacity>
 
@@ -169,6 +218,15 @@ export default function QRScannerScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  guardBox: {
+    backgroundColor: '#123a5e', borderRadius: 10, padding: 14, marginBottom: spacing.md,
+    alignItems: 'center', borderWidth: 1, borderColor: '#00d4ff',
+  },
+  guardTitle: { color: '#9fdcff', fontSize: 14, fontWeight: '700', marginBottom: 8, textAlign: 'center' },
+  guardCode: { color: '#ffffff', fontSize: 34, fontWeight: '800', letterSpacing: 6, marginVertical: 6 },
+  guardWait: { color: '#bfe9ff', fontSize: 14, marginVertical: 8 },
+  guardHint: { color: '#bfe9ff', fontSize: 12, textAlign: 'center', marginTop: 6 },
+  guardError: { color: '#ff8080', fontSize: 12, textAlign: 'center', marginTop: 6 },
   label: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: spacing.md },
   multiline: { minHeight: 130, marginBottom: spacing.lg },
   cancelBtn: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.sm },
