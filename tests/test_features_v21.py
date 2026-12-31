@@ -1,0 +1,203 @@
+import hashlib
+import json
+import os
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from core.brain import JarvisBrain
+
+
+class UpdaterIntegrityTests(unittest.TestCase):
+    def test_git_blob_sha_matches_git_hash_object(self):
+        from core.updater import _git_blob_sha
+
+        self.assertEqual(_git_blob_sha(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a")
+
+    def test_verify_model_sha256(self):
+        from core.model_manager import verify_model_sha256
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            model = root / "model.gguf"
+            model.write_bytes(b"test-model-data")
+            digest = hashlib.sha256(b"test-model-data").hexdigest()
+            (root / "SHA256SUMS.txt").write_text(f"{digest}  model.gguf\n", encoding="utf-8")
+            res = verify_model_sha256(str(model))
+            self.assertEqual(res["status"], "ok")
+            self.assertIn("подтверждён", res["message"])
+
+            model.write_bytes(b"corrupted")
+            res2 = verify_model_sha256(str(model))
+            self.assertEqual(res2["status"], "mismatch")
+
+            res3 = verify_model_sha256(str(root / "missing.gguf"))
+            self.assertEqual(res3["status"], "missing")
+
+
+class WeatherNewsFallbackTests(unittest.TestCase):
+    def _brain_no_keys(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.config = Mock()
+        b.config.get_env.return_value = ""
+        return b
+
+    def test_weather_uses_open_meteo_without_key(self):
+        from modules.weather import WeatherModule
+
+        class Resp:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        def fake_get(url, params=None, timeout=None):
+            if "geocoding" in url:
+                return Resp({"results": [{"name": "Москва", "latitude": 55.75, "longitude": 37.62}]})
+            return Resp({"current": {
+                "temperature_2m": 3.4, "apparent_temperature": 1.2,
+                "relative_humidity_2m": 80, "surface_pressure": 1010,
+                "wind_speed_10m": 4.5, "weather_code": 3,
+            }})
+
+        with patch("modules.weather.requests.get", side_effect=fake_get):
+            wm = WeatherModule(self._brain_no_keys())
+            res = wm.get_weather("Москва")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["source"], "open-meteo")
+        self.assertEqual(res["temperature"], 3)
+        self.assertEqual(res["description"], "пасмурно")
+
+    def test_news_uses_rss_without_key(self):
+        from modules.news import NewsModule
+
+        rss = """<?xml version="1.0"?><rss><channel>
+        <item><title>Новость 1</title><description>Описание 1</description><link>https://example.com/1</link><pubDate>today</pubDate></item>
+        <item><title>Новость 2</title><description>Описание 2</description><link>https://example.com/2</link><pubDate>today</pubDate></item>
+        </channel></rss>""".encode("utf-8")
+
+        class FakeUrlopen:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return rss
+
+        with patch("modules.news.urllib.request.urlopen", return_value=FakeUrlopen()):
+            nm = NewsModule(self._brain_no_keys())
+            res = nm.get_top_headlines(page_size=2)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["source"], "rss")
+        self.assertEqual(len(res["articles"]), 2)
+        self.assertEqual(res["articles"][0]["title"], "Новость 1")
+
+
+class ControlCommandTests(unittest.TestCase):
+    def _brain(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.running = True
+        b.voice_recognizer = Mock()
+        b._ui_status_callbacks = []
+        b._quit_handler = Mock()
+        b._notify_ui_status = Mock()
+        return b
+
+    def test_quit_and_microphone_commands_handled_locally(self):
+        b = self._brain()
+        with patch("threading.Timer") as timer:
+            timer.return_value = Mock()
+            res = b._handle_control_commands("закрыйся")
+        self.assertEqual(res["status"], "ok")
+        timer.assert_called_once()
+        timer.return_value.start.assert_called_once()
+
+        res2 = b._handle_control_commands("выключи микрофон")
+        self.assertEqual(res2["status"], "ok")
+        b.voice_recognizer.stop_listening.assert_called_once()
+
+        res3 = b._handle_control_commands("включи микрофон")
+        self.assertEqual(res3["status"], "ok")
+        b.voice_recognizer.start_listening.assert_called_once()
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_diagnostics_zip_redacts_secrets(self):
+        from core.diagnostics import create_diagnostics_zip
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / "logs").mkdir()
+            (home / "logs" / "jarvis.log").write_text("line1\nline2\n", encoding="utf-8")
+            cfg_file = home / "config.json"
+            cfg_data = {"ai": {"api_key": "SECRET_API_KEY_VALUE"}, "app_name": "JARVIS"}
+            cfg_file.write_text(json.dumps(cfg_data), encoding="utf-8")
+            cfg = SimpleNamespace(config_file=cfg_file, config=cfg_data)
+            brain = SimpleNamespace(config=cfg)
+            old_home = os.environ.get("JARVIS_HOME")
+            os.environ["JARVIS_HOME"] = str(home)
+            try:
+                res = create_diagnostics_zip(brain)
+            finally:
+                if old_home is None:
+                    os.environ.pop("JARVIS_HOME", None)
+                else:
+                    os.environ["JARVIS_HOME"] = old_home
+            self.assertEqual(res["status"], "ok")
+            zp = Path(res["path"])
+            self.assertTrue(zp.is_file())
+            with zipfile.ZipFile(zp) as zf:
+                names = zf.namelist()
+                self.assertIn("logs/jarvis.log", names)
+                data = b"".join(zf.read(n) for n in names)
+                self.assertNotIn(b"SECRET_API_KEY_VALUE", data)
+                self.assertIn(b"***", data)
+
+
+class NamedTunnelConfigTests(unittest.TestCase):
+    def test_named_config_requires_token_and_hosts(self):
+        from core.tunnel import TunnelManager
+
+        with patch.dict(os.environ, {
+            "CLOUDFLARE_TUNNEL_TOKEN": "tok",
+            "CLOUDFLARE_TUNNEL_WS_HOSTNAME": "https://jarvis-ws.example.com/",
+            "CLOUDFLARE_TUNNEL_API_HOSTNAME": "jarvis-api.example.com",
+        }, clear=False):
+            cfg = TunnelManager._named_config()
+        self.assertEqual(cfg, ("tok", "jarvis-ws.example.com", "jarvis-api.example.com"))
+        with patch.dict(os.environ, {"CLOUDFLARE_TUNNEL_TOKEN": ""}, clear=False):
+            self.assertIsNone(TunnelManager._named_config())
+
+
+class AppDiscoveryTests(unittest.TestCase):
+    def test_can_launch_and_direct_installed_search(self):
+        from core.brain import JarvisBrain
+        from modules.app_launcher import AppLauncher
+
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                b = JarvisBrain.__new__(JarvisBrain)
+                b.logger = Mock()
+                launcher = AppLauncher(b)
+                self.assertTrue(launcher.can_launch("браузер"))
+                self.assertTrue(launcher.can_launch("блокнот"))
+            finally:
+                os.chdir(old)
+
+
+if __name__ == "__main__":
+    unittest.main()

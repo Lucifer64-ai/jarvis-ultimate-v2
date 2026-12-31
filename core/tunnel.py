@@ -81,6 +81,20 @@ class TunnelManager:
         self._procs: Dict[str, subprocess.Popen] = {}
         self._urls: Dict[str, str] = {}
         self._errors: Dict[str, str] = {}
+        self._named_run = False
+        self._quick_run = False
+        self._named_monitor_started = False
+
+    @staticmethod
+    def _named_config():
+        token = str(os.environ.get("CLOUDFLARE_TUNNEL_TOKEN") or "").strip()
+        ws_host = str(os.environ.get("CLOUDFLARE_TUNNEL_WS_HOSTNAME") or "").strip()
+        api_host = str(os.environ.get("CLOUDFLARE_TUNNEL_API_HOSTNAME") or "").strip()
+        ws_host = re.sub(r"^[a-z]+://", "", ws_host, flags=re.IGNORECASE).strip("/")
+        api_host = re.sub(r"^[a-z]+://", "", api_host, flags=re.IGNORECASE).strip("/")
+        if token and ws_host and api_host:
+            return token, ws_host, api_host
+        return None
 
     def _log(self, level: str, msg: str, *args):
         try:
@@ -177,8 +191,124 @@ class TunnelManager:
         self._log("info", "Туннель %s готов: %s -> 127.0.0.1:%s", key, url, local_port)
         return url
 
+    def _start_named_process(self, token: str):
+        exe = find_cloudflared()
+        if not exe:
+            self._errors["named"] = "cloudflared.exe не найден в сборке"
+            return None
+        cmd = [exe, "tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token", token]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            creationflags=creationflags,
+        )
+
+        def _reader():
+            tail = []
+            try:
+                for line in proc.stdout:
+                    tail.append(line.rstrip())
+                    if len(tail) > 40:
+                        tail.pop(0)
+            except Exception:
+                pass
+
+        threading.Thread(target=_reader, name="cloudflared-named", daemon=True).start()
+        time.sleep(1.8)
+        if proc.poll() is not None:
+            self._errors["named"] = f"cloudflared завершился (код {proc.returncode})"
+            return None
+        return proc
+
+    def _monitor_named(self, token: str):
+        while getattr(self, "_named_run", False):
+            time.sleep(8)
+            if not getattr(self, "_named_run", False):
+                break
+            p = self._procs.get("ws")
+            if p is not None and p.poll() is not None:
+                self._log("warning", "Именованный Cloudflare Tunnel остановился — перезапускаю")
+                try:
+                    newp = self._start_named_process(token)
+                    if newp is not None:
+                        with self._lock:
+                            self._procs["ws"] = newp
+                            self._procs["api"] = newp
+                            self._errors.pop("named", None)
+                except Exception as e:
+                    self._errors["named"] = str(e)
+
+    def _monitor_quick(self):
+        while getattr(self, "_quick_run", False):
+            time.sleep(6)
+            if not getattr(self, "_quick_run", False):
+                break
+            with self._lock:
+                for key in ("ws", "api"):
+                    p = self._procs.get(key)
+                    if p is not None and p.poll() is not None:
+                        self._procs.pop(key, None)
+                        self._urls.pop(key, None)
+                        self._errors[key] = "Туннель остановился — создайте новый QR-код"
+                        try:
+                            self._log("warning", "Туннель %s остановился — создайте новый QR", key)
+                        except Exception:
+                            pass
+
+    def _start_named(self, token: str, ws_host: str, api_host: str) -> Dict:
+        self.stop()
+        proc = self._start_named_process(token)
+        if proc is None:
+            return {
+                "status": "error",
+                "ws_url": None,
+                "api_url": None,
+                "host": None,
+                "port": None,
+                "tls": False,
+                "errors": dict(self._errors),
+            }
+        with self._lock:
+            self._procs["ws"] = proc
+            self._procs["api"] = proc
+            self._urls["ws"] = f"https://{ws_host}"
+            self._urls["api"] = f"https://{api_host}"
+        self._named_run = True
+        if not self._named_monitor_started:
+            self._named_monitor_started = True
+            threading.Thread(target=self._monitor_named, args=(token,), name="named-tunnel-monitor", daemon=True).start()
+        self._log("info", "Именованный туннель запущен: %s / %s", ws_host, api_host)
+        return {
+            "status": "ok",
+            "ws_url": f"wss://{ws_host}",
+            "api_url": f"https://{api_host}",
+            "host": ws_host,
+            "port": 443,
+            "tls": True,
+            "errors": {},
+            "stable": True,
+        }
+
     def start(self, ws_port: int = 8765, api_port: int = 8080) -> Dict:
-        """Поднять оба туннеля (WebSocket и HTTP API) параллельно."""
+        """Поднять туннели: именованный (стабильный) или два Quick Tunnel."""
+        named = self._named_config()
+        if named:
+            try:
+                return self._start_named(*named)
+            except Exception as e:
+                self._errors["named"] = str(e)
+                return {
+                    "status": "error", "ws_url": None, "api_url": None,
+                    "host": None, "port": None, "tls": False,
+                    "errors": dict(self._errors),
+                }
         results: Dict[str, Optional[str]] = {"ws": None, "api": None}
         threads = [
             threading.Thread(
@@ -211,11 +341,17 @@ class TunnelManager:
             "tls": bool(ws_https),
             "errors": dict(self._errors),
         }
+        if ws_https:
+            self._quick_run = True
+            threading.Thread(target=self._monitor_quick, name="quick-tunnel-monitor", daemon=True).start()
         return out
 
     def stop(self):
+        self._named_run = False
+        self._quick_run = False
+        self._named_monitor_started = False
         with self._lock:
-            procs = list(self._procs.values())
+            procs = list({id(p): p for p in self._procs.values()}.values())
             self._procs.clear()
             self._urls.clear()
             self._errors.clear()
@@ -240,6 +376,7 @@ class TunnelManager:
             errors = dict(self._errors)
         return {
             "running": bool(ws),
+            "stable": bool(getattr(self, "_named_run", False)) or bool(ws and ws == api),
             "host": ws.replace("https://", "").strip("/") if ws else None,
             "ws_url": ws.replace("https://", "wss://").rstrip("/") if ws else None,
             "api_url": api.rstrip("/") if api else None,

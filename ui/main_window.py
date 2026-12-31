@@ -716,7 +716,11 @@ def run_interface(brain=None):
     """Запуск графического интерфейса JARVIS."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("JARVIS Ultimate")
-    app.setApplicationVersion("2.0.0")
+    try:
+        from core import __version__ as _ver
+    except Exception:
+        _ver = "2.1.0"
+    app.setApplicationVersion(_ver)
 
     font = QFont("Arial", 10)
     app.setFont(font)

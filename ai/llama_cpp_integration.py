@@ -4,6 +4,7 @@ JARVIS llama.cpp Integration
 Не требует API ключей и интернета.
 """
 
+import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -175,11 +176,30 @@ class LlamaCppIntegration:
             except Exception:
                 self.n_threads = cpu["recommended_threads"]
 
+    def _announce_load_start(self, model_path: str):
+        if getattr(self, "_load_announced", False):
+            return
+        self._load_announced = True
+        try:
+            name = Path(model_path).name
+            brain = getattr(self, "brain", None)
+            if brain is not None:
+                notify = getattr(brain, "_notify_ui_status", None)
+                if callable(notify):
+                    notify(f"Загружаю локальную модель {name} — это может занять 10–30 секунд…")
+                if not getattr(brain, "quiet_mode", False) and os.environ.get("JARVIS_SMOKE_LLM") != "1":
+                    speak = getattr(brain, "speak", None)
+                    if callable(speak):
+                        speak("Загружаю локальную модель, Сэр. Это может занять несколько секунд.")
+        except Exception:
+            pass
+
     def _load_model(self, model_path: str) -> bool:
         import time
         try:
             from llama_cpp import Llama
 
+            self._announce_load_start(model_path)
             self._autotune(model_path)
             self.logger.info(
                 "llama.cpp: загрузка %s (n_ctx=%s, n_gpu_layers=%s, n_threads=%s)",
@@ -197,6 +217,13 @@ class LlamaCppIntegration:
             self.model_name = Path(model_path).name
             self.is_available = True
             self.logger.info(f"llama.cpp модель загружена: {self.model_name}")
+            try:
+                brain = getattr(self, "brain", None)
+                notify = getattr(brain, "_notify_ui_status", None)
+                if callable(notify):
+                    notify(f"Локальная модель {self.model_name} готова.")
+            except Exception:
+                pass
             return True
         except Exception as e:
             self.logger.error(f"Ошибка загрузки модели: {e}")

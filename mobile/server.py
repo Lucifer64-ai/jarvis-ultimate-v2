@@ -6,6 +6,7 @@ import asyncio
 import json
 import hashlib
 import secrets
+import time
 from typing import Dict, Optional
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -27,11 +28,45 @@ class MobileServer:
         self.port = brain.config.mobile_api_port
         self.secret = brain.config.mobile_api_secret
 
-        self.app = web.Application()
+        self._rate_buckets: Dict[str, list] = {}
+        self.app = web.Application(middlewares=[self._rate_limit_middleware])
         self.tokens: Dict[str, Dict] = {}
         self.tokens_file = Path("data/api_tokens.json")
         self._load_tokens()
         self._setup_routes()
+
+    @staticmethod
+    def _client_ip(request) -> str:
+        hdr = request.headers.get("CF-Connecting-IP") or request.headers.get("X-Forwarded-For")
+        if hdr:
+            return str(hdr).split(",")[0].strip() or "unknown"
+        return str(getattr(request, "remote", "") or "unknown")
+
+    @web.middleware
+    async def _rate_limit_middleware(self, request, handler):
+        """Ограничение частоты HTTP-запросов (особенно важно для доступа через туннель)."""
+        try:
+            if request.path.startswith("/api/") or request.path.startswith("/ws"):
+                ip = self._client_ip(request)
+                now = time.time()
+                window = 60.0
+                limit = 20 if request.path.startswith("/api/auth/") else 120
+                bucket = [t for t in self._rate_buckets.get(ip, []) if now - t < window]
+                if len(bucket) >= limit:
+                    self.brain.logger.warning(f"HTTP API rate-limit: {ip} {request.path}")
+                    return web.json_response({"error": "Too Many Requests"}, status=429)
+                bucket.append(now)
+                self._rate_buckets[ip] = bucket
+                if len(self._rate_buckets) > 500:
+                    for k in list(self._rate_buckets.keys()):
+                        vals = [t for t in self._rate_buckets[k] if now - t < window]
+                        if vals:
+                            self._rate_buckets[k] = vals
+                        else:
+                            self._rate_buckets.pop(k, None)
+        except Exception:
+            pass
+        return await handler(request)
 
     def _load_tokens(self):
         """Загрузка API токенов."""

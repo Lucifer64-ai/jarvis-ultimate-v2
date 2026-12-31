@@ -416,6 +416,20 @@ class VoiceRecognizer:
             pass
         return False
 
+    def apply_audio_config(self):
+        """Применить порог чувствительности микрофона из настроек (без перезапуска)."""
+        try:
+            threshold = int(self.config.get("voice.energy_threshold", 0) or 0)
+        except Exception:
+            threshold = 0
+        rec = getattr(self, "recognizer", None)
+        if rec is not None:
+            if threshold > 0:
+                rec.energy_threshold = threshold
+                rec.dynamic_energy_threshold = False
+            else:
+                rec.dynamic_energy_threshold = True
+
     def _listen_loop(self):
         """Цикл прослушивания микрофона."""
         try:
@@ -425,7 +439,13 @@ class VoiceRecognizer:
                 return
 
             with self.microphone as source:
-                self.recognizer.adjust_for_ambient_noise(source, duration=0.5)
+                try:
+                    adjust = float(self.config.get("voice.ambient_adjust", 0.5) or 0.0)
+                except Exception:
+                    adjust = 0.5
+                if adjust > 0:
+                    self.recognizer.adjust_for_ambient_noise(source, duration=min(2.0, adjust))
+                self.apply_audio_config()
 
                 while self.is_listening:
                     try:

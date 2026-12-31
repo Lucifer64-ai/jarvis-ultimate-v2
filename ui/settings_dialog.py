@@ -16,12 +16,23 @@ class SettingsDialog(QDialog):
     """Настройки JARVIS в одном окне (сохраняет в config.json и применяет на лету)."""
 
     mic_test_result = pyqtSignal(bool, str)
+    model_check_result = pyqtSignal(bool, str)
+    model_download_progress = pyqtSignal(str)
+    model_download_result = pyqtSignal(bool, str)
+    vosk_download_result = pyqtSignal(bool, str)
+    vosk_download_progress = pyqtSignal(str)
+    services_test_result = pyqtSignal(str)
+    update_check_result = pyqtSignal(str)
 
     def __init__(self, brain, parent=None):
         super().__init__(parent)
         self.brain = brain
-        self.setWindowTitle("JARVIS — Настройки")
-        self.resize(680, 580)
+        try:
+            from core import __version__ as _ver
+            self.setWindowTitle(f"JARVIS — Настройки v{_ver}")
+        except Exception:
+            self.setWindowTitle("JARVIS — Настройки")
+        self.resize(720, 620)
         self.setStyleSheet("""
             QDialog { background-color: #06101c; color: #e6f4ff; }
             QLabel { color: #e6f4ff; }
@@ -44,6 +55,22 @@ class SettingsDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 14, 14, 14)
         root.setSpacing(10)
+
+        try:
+            onboarding_done = bool(self._cfg("ui.onboarding_done", False))
+        except Exception:
+            onboarding_done = True
+        if not onboarding_done:
+            banner = QLabel(
+                "👋 Мастер первого запуска: проверьте микрофон и голос, модель ИИ, "
+                "при желании подключите телефон по QR и нажмите «Сохранить»."
+            )
+            banner.setWordWrap(True)
+            banner.setStyleSheet(
+                "background:#123a5e; color:#e6f4ff; border:1px solid #00d4ff; "
+                "border-radius:6px; padding:8px; font-size:12px;"
+            )
+            root.addWidget(banner)
 
         tabs = QTabWidget()
         root.addWidget(tabs, stretch=1)
@@ -100,6 +127,16 @@ class SettingsDialog(QDialog):
         self.wake_word = QLineEdit(str(self._cfg("voice.wake_word", "джарвис") or "джарвис"))
         vf.addRow("Слово-активация:", self.wake_word)
 
+        self.energy_threshold = QSpinBox()
+        self.energy_threshold.setRange(0, 5000)
+        self.energy_threshold.setSingleStep(50)
+        self.energy_threshold.setToolTip("0 — авто-настройка порога; больше — менее чувствительный микрофон")
+        try:
+            self.energy_threshold.setValue(int(self._cfg("voice.energy_threshold", 0) or 0))
+        except Exception:
+            self.energy_threshold.setValue(0)
+        vf.addRow("Порог чувствительности (0=авто):", self.energy_threshold)
+
         self.voice_api_key = QLineEdit(self._env_vals.get("OPENAI_API_KEY", os.environ.get("OPENAI_API_KEY", "")))
         self.voice_api_key.setEchoMode(QLineEdit.Password)
         self.voice_api_key.setPlaceholderText("Необязательно: ключ OpenAI для облачной TTS/Whisper")
@@ -141,6 +178,22 @@ class SettingsDialog(QDialog):
         vf.addRow("", self.mic_status)
         self.mic_test_result.connect(self._on_mic_result)
 
+        self.vosk_status = QLabel("")
+        self.vosk_status.setWordWrap(True)
+        self.vosk_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        vf.addRow("", self.vosk_status)
+        self.vosk_btn = QPushButton("⬇ Скачать улучшенную модель Vosk 0.42 (~1.8 ГБ)")
+        self.vosk_btn.clicked.connect(self._download_vosk_large)
+        vf.addRow("", self.vosk_btn)
+        self.vosk_download_progress.connect(lambda s: self.vosk_status.setText(f"Vosk: {s}"))
+        self.vosk_download_result.connect(self._on_vosk_download_result)
+        try:
+            cur_vosk = str(self._cfg("voice.vosk.model_path", "") or "")
+            if "0.42" in cur_vosk:
+                self.vosk_status.setText("Установлена улучшенная модель Vosk 0.42")
+        except Exception:
+            pass
+
         tabs.addTab(voice_tab, "Звуковой модуль")
 
         # ---------------- ИИ-модуль ----------------
@@ -179,9 +232,44 @@ class SettingsDialog(QDialog):
         self.model_path = QLineEdit(str(self._cfg("ai.llama_cpp.model_path", "") or ""))
         af.addRow("Путь к GGUF-модели:", self.model_path)
 
+        self.model_preset = QComboBox()
+        self.model_preset.addItem("(выбрать пресет…)", "")
+        try:
+            from core.model_manager import MODEL_PRESETS
+            cur_name = os.path.basename(str(self._cfg("ai.llama_cpp.model_path", "") or ""))
+            for p in MODEL_PRESETS:
+                self.model_preset.addItem(p["title"], p["file"])
+                if cur_name.lower() == p["file"].lower():
+                    self.model_preset.setCurrentIndex(self.model_preset.count() - 1)
+        except Exception:
+            pass
+        self.model_preset.currentIndexChanged.connect(self._on_model_preset_changed)
+        af.addRow("Пресет модели:", self.model_preset)
+
+        model_row = QHBoxLayout()
+        self.model_check_btn = QPushButton("🔍 Проверить модель")
+        self.model_check_btn.clicked.connect(self._check_model)
+        self.model_download_btn = QPushButton("⬇ Скачать выбранную модель")
+        self.model_download_btn.clicked.connect(self._download_selected_model)
+        model_row.addWidget(self.model_check_btn)
+        model_row.addWidget(self.model_download_btn)
+        af.addRow("", model_row)
+        self.model_status = QLabel("")
+        self.model_status.setWordWrap(True)
+        self.model_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        af.addRow("", self.model_status)
+        self.model_check_result.connect(self._on_model_check_result)
+        self.model_download_progress.connect(self._on_model_download_progress)
+        self.model_download_result.connect(self._on_model_download_result)
+
         self.cpu_only = QCheckBox("Только CPU (видеокарта остаётся свободной)")
         self.cpu_only.setChecked(bool(self._cfg("ai.llama_cpp.cpu_only", True)))
         af.addRow("", self.cpu_only)
+
+        gpu_label = QLabel(self._gpu_info_text())
+        gpu_label.setWordWrap(True)
+        gpu_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        af.addRow("", gpu_label)
 
         self.lazy_load = QCheckBox("Ленивая загрузка (загружать модель при первом запросе)")
         self.lazy_load.setChecked(bool(self._cfg("ai.llama_cpp.lazy_load", True)))
@@ -288,11 +376,17 @@ class SettingsDialog(QDialog):
         apif = QFormLayout(api_tab)
         apif.setSpacing(8)
 
+        self.weather_city = QLineEdit(str(self._cfg("weather.city", "Москва") or "Москва"))
+        apif.addRow("Город для погоды:", self.weather_city)
+
         service_defs = [
-            ("OPENWEATHER_API_KEY", "OpenWeather API Key (погода)", True),
-            ("NEWS_API_KEY", "NewsAPI Key (новости)", True),
+            ("OPENWEATHER_API_KEY", "OpenWeather API Key (погода, необязательно)", True),
+            ("NEWS_API_KEY", "NewsAPI Key (новости, необязательно)", True),
             ("HOME_ASSISTANT_URL", "Home Assistant URL", False),
             ("HOME_ASSISTANT_TOKEN", "Home Assistant Token", True),
+            ("CLOUDFLARE_TUNNEL_TOKEN", "Cloudflare Tunnel Token (стабильный адрес)", True),
+            ("CLOUDFLARE_TUNNEL_WS_HOSTNAME", "Cloudflare WS hostname (jarvis-ws.example.com)", False),
+            ("CLOUDFLARE_TUNNEL_API_HOSTNAME", "Cloudflare API hostname (jarvis-api.example.com)", False),
         ]
         for key, label, secret in service_defs:
             edit = QLineEdit(self._env_vals.get(key, os.environ.get(key, "")))
@@ -306,13 +400,22 @@ class SettingsDialog(QDialog):
         apif.addRow("", self.show_keys)
 
         keys_note = QLabel(
-            "Все API-ключи необязательны: локальный ИИ (Qwen2.5), голос Silero и "
-            "распознавание Vosk работают офлайн без ключей и интернета.\n"
-            "Ключи сохраняются в файл .env рядом с конфигом приложения."
+            "Все API-ключи необязательны: погода работает через Open-Meteo без ключа, "
+            "новости — через RSS; локальный ИИ (Qwen2.5), голос Silero и распознавание Vosk "
+            "работают офлайн.\nКлючи сохраняются в файл .env рядом с конфигом приложения."
         )
         keys_note.setWordWrap(True)
         keys_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
         apif.addRow("", keys_note)
+
+        self.services_test_btn = QPushButton("🧪 Проверить сервисы")
+        self.services_test_btn.clicked.connect(self._test_services)
+        apif.addRow("", self.services_test_btn)
+        self.services_status = QLabel("")
+        self.services_status.setWordWrap(True)
+        self.services_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        apif.addRow("", self.services_status)
+        self.services_test_result.connect(self._on_services_result)
 
         if self.env_path is not None:
             env_label = QLabel(f"Файл: {self.env_path}")
@@ -340,6 +443,38 @@ class SettingsDialog(QDialog):
         row_sys.addWidget(self.logs_btn)
         row_sys.addWidget(self.cfg_btn)
         sf.addLayout(row_sys)
+
+        row_sys2 = QHBoxLayout()
+        self.diag_btn = QPushButton("🧰 Собрать диагностику")
+        self.diag_btn.clicked.connect(self._collect_diagnostics)
+        self.upd_btn = QPushButton("🔄 Проверить обновления")
+        self.upd_btn.clicked.connect(self._check_updates)
+        self.reset_upd_btn = QPushButton("↩ Сбросить автообновление")
+        self.reset_upd_btn.clicked.connect(self._reset_overlay)
+        row_sys2.addWidget(self.diag_btn)
+        row_sys2.addWidget(self.upd_btn)
+        row_sys2.addWidget(self.reset_upd_btn)
+        sf.addLayout(row_sys2)
+        self.update_status = QLabel("")
+        self.update_status.setWordWrap(True)
+        self.update_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        sf.addWidget(self.update_status)
+        self.update_check_result.connect(self._on_update_check_result)
+
+        try:
+            from core import __version__ as _ver
+            try:
+                from core import updater as _upd
+                _us = _upd.update_summary()
+                _ov = f" · overlay: {str(_us.get('commit') or '')[:8]}" if _us.get("has_overlay") else " · overlay не активен"
+            except Exception:
+                _ov = ""
+            self.version_label = QLabel(f"Версия: JARVIS Ultimate v{_ver}{_ov}")
+        except Exception:
+            self.version_label = QLabel("")
+        self.version_label.setWordWrap(True)
+        self.version_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        sf.addWidget(self.version_label)
 
         try:
             from core.paths import app_home
@@ -512,6 +647,297 @@ class SettingsDialog(QDialog):
     def _on_mic_result(self, ok: bool, message: str):
         self.mic_test_btn.setEnabled(True)
         self.mic_status.setText(message)
+
+    @staticmethod
+    def _gpu_info_text() -> str:
+        try:
+            from ai import hardware_profile as hp
+            vram = hp.detect_vram_gb() or {}
+            name = vram.get("gpu_name") or vram.get("vendor") or "не обнаружена"
+            gb = vram.get("vram_gb")
+            if gb:
+                return f"Обнаружено: {name}, {gb:.1f} ГБ VRAM. Снимите «Только CPU», чтобы использовать GPU (n_gpu_layers=auto)."
+            return f"Видеокарта: {name}. Для CPU-режима оставьте «Только CPU»."
+        except Exception:
+            return ""
+
+    def _on_model_preset_changed(self, _idx):
+        data = self.model_preset.currentData()
+        if data:
+            self.model_path.setText(f"models/llm/{data}")
+
+    def _check_model(self):
+        path_text = self.model_path.text().strip()
+        if not path_text:
+            self.model_status.setText("Укажите путь к GGUF-модели или выберите пресет.")
+            return
+        self.model_check_btn.setEnabled(False)
+        self.model_status.setText("Проверяю модель (наличие и SHA256)…")
+        threading.Thread(target=self._model_check_worker, args=(path_text,), daemon=True).start()
+
+    def _model_check_worker(self, path_text):
+        try:
+            from pathlib import Path
+            from core.model_manager import verify_model_sha256
+            roots = []
+            try:
+                from core.paths import app_home, bundle_root
+                roots.append(app_home())
+                b = bundle_root()
+                if b is not None:
+                    roots.extend([b, b / "_internal"])
+            except Exception:
+                pass
+            try:
+                if getattr(sys, "frozen", False):
+                    exe = Path(sys.executable).resolve().parent
+                    roots.extend([exe, exe / "_internal"])
+            except Exception:
+                pass
+            roots.append(Path.cwd())
+            cand = Path(path_text)
+            found = None
+            if cand.is_absolute() and cand.is_file():
+                found = cand
+            else:
+                for r in roots:
+                    try:
+                        p = r / path_text
+                        if p.is_file():
+                            found = p
+                            break
+                    except Exception:
+                        continue
+            if found is None:
+                self.model_check_result.emit(False, f"Файл модели не найден: {path_text}")
+                return
+            res = verify_model_sha256(str(found))
+            status = res.get("status")
+            ok = status in ("ok", "no_checksum")
+            msg = (
+                f"{res.get('message', '')}\nФайл: {found}\n"
+                f"Размер: {res.get('size_mb', '?')} МБ"
+            )
+            self.model_check_result.emit(ok, msg)
+        except Exception as e:
+            self.model_check_result.emit(False, f"Ошибка проверки модели: {e}")
+
+    def _on_model_check_result(self, ok, msg):
+        self.model_check_btn.setEnabled(True)
+        self.model_status.setText(msg)
+
+    def _download_selected_model(self):
+        data = self.model_preset.currentData()
+        if not data:
+            QMessageBox.information(self, "Модель", "Выберите пресет модели в списке.")
+            return
+        self.model_download_btn.setEnabled(False)
+        self.model_check_btn.setEnabled(False)
+        self.model_status.setText(f"Скачиваю {data}…")
+        threading.Thread(target=self._model_download_worker, args=(data,), daemon=True).start()
+
+    def _model_download_worker(self, file_name):
+        try:
+            from core.model_manager import MODEL_PRESETS, download_model
+            key = next((p["key"] for p in MODEL_PRESETS if p["file"] == file_name), None)
+            if not key:
+                raise RuntimeError("Пресет не найден")
+            res = download_model(
+                key,
+                progress_cb=lambda s: self.model_download_progress.emit(str(s)),
+            )
+            if res.get("status") == "ok":
+                rel = res.get("relative_path") or f"models/llm/{file_name}"
+                self.model_download_result.emit(True, f"Модель скачана: {rel}\n{res.get('message', '')}")
+            else:
+                self.model_download_result.emit(False, res.get("message", "Ошибка загрузки"))
+        except Exception as e:
+            self.model_download_result.emit(False, f"Ошибка загрузки модели: {e}")
+
+    def _on_model_download_progress(self, text):
+        self.model_status.setText(f"Загрузка модели: {text}")
+
+    def _on_model_download_result(self, ok, msg):
+        self.model_download_btn.setEnabled(True)
+        self.model_check_btn.setEnabled(True)
+        self.model_status.setText(msg)
+        if ok:
+            rel = msg.splitlines()[0].replace("Модель скачана:", "").strip()
+            if rel:
+                self.model_path.setText(rel)
+            try:
+                cfg = self.brain.config
+                cfg.set("ai.llama_cpp.model_path", rel)
+                cfg.save()
+                from core.settings_hooks import apply_runtime_settings
+                apply_runtime_settings(self.brain)
+            except Exception:
+                pass
+
+    def _download_vosk_large(self):
+        self.vosk_btn.setEnabled(False)
+        self.vosk_status.setText("Скачиваю модель Vosk 0.42…")
+        threading.Thread(target=self._vosk_download_worker, daemon=True).start()
+
+    def _vosk_download_worker(self):
+        try:
+            from core.model_manager import download_vosk_large
+            res = download_vosk_large(
+                progress_cb=lambda s: self.vosk_download_progress.emit(str(s)),
+            )
+            if res.get("status") == "ok":
+                rel = res.get("relative_path") or "models/vosk/vosk-model-ru-0.42"
+                try:
+                    cfg = self.brain.config
+                    cfg.set("voice.vosk.model_path", rel)
+                    cfg.save()
+                except Exception:
+                    pass
+                self.vosk_download_result.emit(True, res.get("message", "Модель Vosk установлена"))
+            else:
+                self.vosk_download_result.emit(False, res.get("message", "Ошибка загрузки Vosk"))
+        except Exception as e:
+            self.vosk_download_result.emit(False, f"Ошибка загрузки Vosk: {e}")
+
+    def _on_vosk_download_result(self, ok, msg):
+        self.vosk_btn.setEnabled(True)
+        self.vosk_status.setText(msg)
+
+    def _test_services(self):
+        vals = {}
+        for k, (edit, _secret, _label) in self.key_fields.items():
+            vals[k] = edit.text().strip()
+        city = self.weather_city.text().strip() or "Москва"
+        self.services_test_btn.setEnabled(False)
+        self.services_status.setText("Проверяю сервисы (погода, новости, Home Assistant)…")
+        threading.Thread(target=self._services_worker, args=(vals, city), daemon=True).start()
+
+    def _on_services_result(self, text):
+        self.services_test_btn.setEnabled(True)
+        self.services_status.setText(text)
+
+    def _services_worker(self, vals, city):
+        lines = []
+        saved_env = {}
+        keys = ["OPENWEATHER_API_KEY", "NEWS_API_KEY", "HOME_ASSISTANT_URL", "HOME_ASSISTANT_TOKEN"]
+        try:
+            for k in keys:
+                saved_env[k] = os.environ.get(k)
+                os.environ[k] = vals.get(k, "")
+            # Погода
+            try:
+                wm = getattr(self.brain, "weather_module", None)
+                if wm is not None:
+                    wm.cache = {}
+                    res = wm.get_weather(city)
+                    if res.get("status") == "ok":
+                        lines.append(
+                            f"Погода: OK — {res.get('city')}, {res.get('temperature')}°C, "
+                            f"{res.get('description')} ({res.get('source', '?')})"
+                        )
+                    else:
+                        lines.append(f"Погода: ошибка — {res.get('message')}")
+                else:
+                    lines.append("Погода: модуль не загружен")
+            except Exception as e:
+                lines.append(f"Погода: ошибка — {e}")
+            # Новости
+            try:
+                from modules.news import NewsModule
+                nm = NewsModule(self.brain)
+                res = nm.get_top_headlines(page_size=2)
+                if res.get("status") == "ok":
+                    lines.append(f"Новости: OK — {res.get('total', len(res.get('articles', [])))} шт. ({res.get('source', '?')})")
+                else:
+                    lines.append(f"Новости: ошибка — {res.get('message')}")
+            except Exception as e:
+                lines.append(f"Новости: ошибка — {e}")
+            # Home Assistant
+            url = vals.get("HOME_ASSISTANT_URL", "").strip().rstrip("/")
+            token = vals.get("HOME_ASSISTANT_TOKEN", "").strip()
+            if url and token:
+                try:
+                    import requests
+                    r = requests.get(f"{url}/api/states", headers={"Authorization": f"Bearer {token}"}, timeout=6)
+                    if r.status_code == 200:
+                        lines.append(f"Home Assistant: OK — устройств: {len(r.json())}")
+                    else:
+                        lines.append(f"Home Assistant: ошибка HTTP {r.status_code}")
+                except Exception as e:
+                    lines.append(f"Home Assistant: ошибка — {e}")
+            else:
+                lines.append("Home Assistant: не настроен (необязательно)")
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        text = "\n".join(lines) or "Проверка завершена"
+        self.services_test_result.emit(text)
+
+    def _collect_diagnostics(self):
+        try:
+            from core.diagnostics import create_diagnostics_zip
+            res = create_diagnostics_zip(self.brain)
+            if res.get("status") == "ok":
+                QMessageBox.information(
+                    self, "Диагностика",
+                    f"Архив диагностики создан:\n{res.get('path')}\n\n"
+                    "Он не содержит значений API-ключей и токенов."
+                )
+            else:
+                QMessageBox.warning(self, "Диагностика", res.get("message", "Ошибка"))
+        except Exception as e:
+            QMessageBox.warning(self, "Диагностика", f"Не удалось собрать диагностику: {e}")
+
+    def _check_updates(self):
+        self.upd_btn.setEnabled(False)
+        self.update_status.setText("Проверяю обновления…")
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _update_worker(self):
+        try:
+            from core import updater
+            res = updater.apply_update(verbose=False)
+            status = res.get("status")
+            if status == "updated":
+                msg = (
+                    f"Загружено обновлений: {len(res.get('downloaded', []))} "
+                    f"(проверено SHA: {res.get('verified', 0)}). Перезапустите JARVIS."
+                )
+            elif status == "up-to-date":
+                msg = "Обновлений нет — у вас последняя версия."
+            elif status == "disabled":
+                msg = "Автообновление отключено (JARVIS_AUTO_UPDATE=0)."
+            elif status == "offline":
+                msg = "Нет связи с GitHub для проверки обновлений."
+            else:
+                failed = res.get("failed") or []
+                msg = f"Статус: {status}" + (f"; ошибок: {len(failed)}" if failed else "")
+            self.update_check_result.emit(msg)
+        except Exception as e:
+            self.update_check_result.emit(f"Ошибка проверки обновлений: {e}")
+
+    def _on_update_check_result(self, msg):
+        self.upd_btn.setEnabled(True)
+        self.update_status.setText(msg)
+
+    def _reset_overlay(self):
+        res = QMessageBox.question(
+            self, "Сброс автообновления",
+            "Удалить скачанные overlay-обновления и вернуться к встроенной версии?\n"
+            "Изменения применятся после перезапуска JARVIS.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if res != QMessageBox.Yes:
+            return
+        try:
+            from core import updater
+            updater.reset_overlay()
+            self.update_status.setText("Overlay сброшен. Перезапустите JARVIS.")
+        except Exception as e:
+            self.update_status.setText(f"Не удалось сбросить overlay: {e}")
 
     def _preview_voice(self):
         try:
@@ -716,6 +1142,8 @@ class SettingsDialog(QDialog):
             cfg.set("voice.wake_word", self.wake_word.text().strip() or "джарвис")
             cfg.set("voice.prompt", voice_prompt)
             cfg.set("voice.microphone_index", mic_index if mic_index is not None else "default")
+            cfg.set("voice.energy_threshold", int(self.energy_threshold.value()))
+            cfg.set("weather.city", self.weather_city.text().strip() or "Москва")
 
             engine = self.tts_engine.currentData() or "silero"
             cfg.set("tts.primary_engine", engine)
@@ -732,6 +1160,11 @@ class SettingsDialog(QDialog):
                 res = vr.set_microphone(mic_index)
                 if isinstance(res, dict) and res.get("status") == "error":
                     QMessageBox.warning(self, "Микрофон", res.get("message", "не удалось переключить микрофон"))
+            if vr is not None and hasattr(vr, "apply_audio_config"):
+                try:
+                    vr.apply_audio_config()
+                except Exception:
+                    pass
 
             # ИИ-модуль
             cfg.set("ai.provider", provider)
@@ -740,6 +1173,7 @@ class SettingsDialog(QDialog):
             cfg.set("ai.api_key", "")
             cfg.set("ai.llama_cpp.model_path", self.model_path.text().strip())
             cfg.set("ai.llama_cpp.cpu_only", bool(self.cpu_only.isChecked()))
+            cfg.set("ai.llama_cpp.n_gpu_layers", 0 if self.cpu_only.isChecked() else "auto")
             cfg.set("ai.llama_cpp.lazy_load", bool(self.lazy_load.isChecked()))
             cfg.set("ai.llama_cpp.n_ctx", int(self.n_ctx.value()))
             cfg.set("ai.llama_cpp.n_threads", th_value)

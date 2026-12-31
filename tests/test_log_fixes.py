@@ -242,6 +242,9 @@ class AppLauncherLaunchTests(unittest.TestCase):
     def test_missing_app_returns_error_not_false_success(self):
         self.launcher.apps["нет"] = "definitely-not-installed-xyz.exe"
         with patch("modules.app_launcher.shutil.which", return_value=None), \
+                patch.object(self.launcher, "_lookup_app_paths_registry", return_value=None), \
+                patch.object(self.launcher, "_find_start_menu_shortcut", return_value=None), \
+                patch.object(self.launcher, "_known_windows_paths", return_value=[]), \
                 patch("modules.app_launcher.subprocess.Popen") as popen:
             res = self.launcher.launch("запусти нет")
         self.assertEqual(res["status"], "error")
@@ -249,11 +252,14 @@ class AppLauncherLaunchTests(unittest.TestCase):
 
     def test_browser_falls_back_to_default_browser_url(self):
         self.launcher.apps["браузер"] = "chrome.exe"
+        self.launcher._launch_resolved = Mock()
         with patch("modules.app_launcher.shutil.which", return_value=None), \
-                patch("modules.app_launcher.webbrowser.open", return_value=True) as wb:
+                patch.object(self.launcher, "_lookup_app_paths_registry", return_value=None), \
+                patch.object(self.launcher, "_find_start_menu_shortcut", return_value=None), \
+                patch.object(self.launcher, "_known_windows_paths", return_value=[]):
             res = self.launcher.launch("запусти браузер")
         self.assertEqual(res["status"], "ok")
-        wb.assert_called_once_with("https://www.google.com")
+        self.launcher._launch_resolved.assert_called_once_with("url", "https://www.google.com")
 
 
 class SmokeHookTests(unittest.TestCase):

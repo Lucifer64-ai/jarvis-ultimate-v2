@@ -66,6 +66,10 @@ class ConnectionService {
         this.connected = false;
         this._emit({ type: 'disconnected' });
       },
+      onError: (e) => {
+        const msg = (e && e.message) ? e.message : 'Ошибка WebSocket';
+        this._emit({ type: 'error', message: msg });
+      },
       onMessage: (data) => {
         this.lastMessage = data;
         if (data.type === 'auth_pending') {

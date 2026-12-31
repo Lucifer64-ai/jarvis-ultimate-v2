@@ -20,6 +20,11 @@ export default function SettingsScreen({ navigation }) {
   const [apiPort, setApiPort] = useState('8080');
   const [autoConnect, setAutoConnect] = useState(true);
   const [llmMode, setLlmMode] = useState('auto');
+  const [wsUrl, setWsUrl] = useState('');
+  const [apiUrl, setApiUrl] = useState('');
+  const [hasToken, setHasToken] = useState(false);
+  const [diagStatus, setDiagStatus] = useState('Отключено');
+  const [diagError, setDiagError] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -29,14 +34,61 @@ export default function SettingsScreen({ navigation }) {
         const api = await AsyncStorage.getItem('api_port');
         const auto = await AsyncStorage.getItem('autoConnect');
         const mode = await AsyncStorage.getItem('llmMode');
+        const wsu = await AsyncStorage.getItem('ws_url');
+        const apiu = await AsyncStorage.getItem('api_url');
+        const tok = (await AsyncStorage.getItem('device_token')) || (await AsyncStorage.getItem('auth_token'));
         if (ip) setServerIp(ip);
         if (port) setServerPort(port);
         if (api) setApiPort(api);
         if (auto) setAutoConnect(auto === 'true');
         if (mode) setLlmMode(mode);
+        setWsUrl(wsu || '');
+        setApiUrl(apiu || '');
+        setHasToken(Boolean(tok));
+        setDiagStatus(connection.isConnected() ? 'Подключено' : 'Отключено');
       } catch (e) { /* ignore */ }
     })();
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = connection.addListener((ev) => {
+      if (!ev) return;
+      if (ev.type === 'connected') {
+        setDiagStatus('Подключено');
+        setDiagError('');
+      } else if (ev.type === 'disconnected') {
+        setDiagStatus('Отключено');
+      } else if (ev.type === 'error') {
+        setDiagStatus('Ошибка');
+        setDiagError(ev.message || 'Ошибка WebSocket');
+      } else if (ev.type === 'auth_error' || ev.type === 'auth_denied') {
+        setDiagStatus('Доступ отклонён');
+        setDiagError(ev.message || 'Подключение отклонено на компьютере');
+      } else if (ev.type === 'auth_pending') {
+        setDiagStatus('Ожидание подтверждения на ПК');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const reconnect = async () => {
+    try {
+      await connection.connect();
+      setDiagStatus('Подключено');
+      setDiagError('');
+      Alert.alert('Подключено', 'Соединение с JARVIS восстановлено');
+    } catch (e) {
+      const msg = (e && e.message) || 'Не удалось подключиться';
+      setDiagStatus('Ошибка');
+      setDiagError(msg);
+      Alert.alert('Нет связи', msg);
+    }
+  };
+
+  const disconnect = () => {
+    connection.disconnect();
+    setDiagStatus('Отключено');
+  };
 
   const saveSettings = async () => {
     if (!serverIp.trim()) {
@@ -53,7 +105,11 @@ export default function SettingsScreen({ navigation }) {
       ]);
       Alert.alert('Сохранено', 'Настройки сохранены');
       try {
-        await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
+        if (wsUrl) {
+          await connection.connect();
+        } else {
+          await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
+        }
       } catch (e) { /* подключение попробует позже */ }
     } catch (e) {
       Alert.alert('Ошибка', 'Не удалось сохранить настройки');
@@ -62,10 +118,20 @@ export default function SettingsScreen({ navigation }) {
 
   const testConnection = async () => {
     try {
-      await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
-      Alert.alert('Успешно', `JARVIS доступен: ${serverIp}:${serverPort}`);
+      if (wsUrl) {
+        await connection.connect();
+        Alert.alert('Успешно', `JARVIS доступен через туннель: ${wsUrl}`);
+      } else {
+        await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
+        Alert.alert('Успешно', `JARVIS доступен: ${serverIp}:${serverPort}`);
+      }
+      setDiagStatus('Подключено');
+      setDiagError('');
     } catch (e) {
-      Alert.alert('Нет связи', `Не удалось подключиться к ${serverIp}:${serverPort}`);
+      const msg = (e && e.message) || 'Ошибка WebSocket';
+      setDiagStatus('Ошибка');
+      setDiagError(msg);
+      Alert.alert('Нет связи', `Не удалось подключиться: ${msg}\n\nПроверьте, что JARVIS запущен на ПК, и при необходимости пересканируйте QR (туннель мог измениться после перезапуска).`);
     }
   };
 
@@ -134,6 +200,23 @@ export default function SettingsScreen({ navigation }) {
           </View>
 
           <View style={common.card}>
+            <Text style={styles.cardTitle}>Диагностика соединения</Text>
+            <Text style={styles.modeDesc}>Статус: {diagStatus}</Text>
+            <Text style={styles.modeDesc}>Адрес: {wsUrl || `${serverIp || '—'}:${serverPort || '—'}`}</Text>
+            <Text style={styles.modeDesc}>API: {apiUrl || `http://${serverIp || '—'}:${apiPort || '8080'}`}</Text>
+            <Text style={styles.modeDesc}>Токен устройства: {hasToken ? 'сохранён' : 'нет (отсканируйте QR)'}</Text>
+            {diagError ? <Text style={[styles.modeDesc, { color: colors.danger }]}>Ошибка: {diagError}</Text> : null}
+            <View style={styles.diagRow}>
+              <TouchableOpacity style={[common.button, common.buttonSecondary, { flex: 1, marginRight: spacing.sm }]} onPress={reconnect}>
+                <Text style={common.buttonSecondaryText}>Переподключиться</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[common.button, common.buttonSecondary, { flex: 1 }]} onPress={disconnect}>
+                <Text style={common.buttonSecondaryText}>Отключиться</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={common.card}>
             <Text style={styles.cardTitle}>Режим ИИ</Text>
             {LLM_MODES.map((m) => {
               const active = llmMode === m.key;
@@ -193,6 +276,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   rowFields: { flexDirection: 'row' },
+  diagRow: { flexDirection: 'row', marginTop: spacing.md },
   testButton: { marginTop: spacing.lg },
   qrLink: { marginTop: spacing.md, alignItems: 'center', paddingVertical: 6 },
   qrLinkText: { color: colors.accent, fontSize: 13, fontWeight: '600' },

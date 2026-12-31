@@ -46,6 +46,14 @@ class AppLauncher:
         "командная строка": ["command prompt", "cmd"],
         "рисование": ["paint"],
         "paint": ["paint"],
+        "фотошоп": ["photoshop", "adobe photoshop"],
+        "файрфокс": ["firefox"],
+        "опера": ["opera"],
+        "стим": ["steam"],
+        "зум": ["zoom"],
+        "тимс": ["teams", "microsoft teams"],
+        "скайп": ["skype"],
+        "тг": ["telegram"],
     }
 
     def __init__(self, brain):
@@ -54,11 +62,14 @@ class AppLauncher:
         self.apps_file = Path("data/apps.json")
         self.apps_file.parent.mkdir(exist_ok=True)
         self.apps: Dict[str, str] = self._load_apps()
+        self.discovered: Dict[str, str] = {}
 
     def _default_apps(self) -> Dict[str, str]:
         return {
             "блокнот": "notepad.exe",
+            "notepad": "notepad.exe",
             "калькулятор": "calc.exe",
+            "calculator": "calc.exe",
             "проводник": "explorer.exe",
             "браузер": "chrome.exe",
             "хром": "chrome.exe",
@@ -400,30 +411,144 @@ class AppLauncher:
             return
         raise RuntimeError(f"Неизвестный тип запуска: {kind}")
 
+    def can_launch(self, name: str) -> bool:
+        """Можно ли запустить приложение по имени (в списке или среди установленных)."""
+        cleaned = self._clean_app_name(name)
+        if not cleaned:
+            return False
+        if cleaned in self.apps or any(k in cleaned for k in self.apps if len(k) >= 3):
+            return True
+        try:
+            if self._resolve_launch_target(cleaned, cleaned) is not None:
+                return True
+            if not cleaned.lower().endswith(".exe"):
+                return self._resolve_launch_target(cleaned + ".exe", cleaned) is not None
+        except Exception:
+            pass
+        return False
+
+    def find_installed(self, name: str) -> Optional[str]:
+        """Найти установленное приложение по имени (PATH/реестр/типовые пути/меню Пуск)."""
+        cleaned = self._clean_app_name(name) or str(name or "").strip().lower()
+        if not cleaned:
+            return None
+        for cand in (cleaned, cleaned if cleaned.lower().endswith(".exe") else cleaned + ".exe"):
+            try:
+                found = shutil.which(cand)
+                if found:
+                    return found
+                reg = self._lookup_app_paths_registry(cand)
+                if reg:
+                    return reg
+            except Exception:
+                pass
+        for cand in self._known_windows_paths(cleaned):
+            if os.path.isfile(cand):
+                return cand
+        lnk = self._find_start_menu_shortcut([cleaned])
+        return lnk
+
+    def discover_installed_apps(self) -> Dict:
+        """Просканировать ярлыки меню «Пуск» и запомнить найденные приложения."""
+        self.discovered = {}
+        if os.name == "nt":
+            bases = []
+            for env_key in ("APPDATA", "PROGRAMDATA"):
+                base = self._env_any(env_key, env_key.lower())
+                if base:
+                    bases.append(Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+            for base in bases:
+                try:
+                    for lnk in base.rglob("*.lnk"):
+                        key = lnk.stem.strip().lower()
+                        if key and key not in self.discovered:
+                            self.discovered[key] = str(lnk)
+                except Exception:
+                    continue
+        return {
+            "status": "ok",
+            "count": len(self.discovered),
+            "apps": sorted(self.discovered.keys()),
+            "message": f"Найдено установленных приложений: {len(self.discovered)}. Скажите «запусти <название>».",
+        }
+
+    def close_app(self, name: str) -> Dict:
+        """Закрыть запущенное приложение из списка (или браузер)."""
+        cleaned = self._clean_app_name(name) or str(name or "").strip().lower()
+        if not cleaned:
+            return {"status": "not_found"}
+        app_path = self.apps.get(cleaned)
+        if not app_path:
+            matches = [k for k in self.apps if k in cleaned or cleaned in k]
+            if matches:
+                app_path = self.apps[max(matches, key=len)]
+        exe_names = set()
+        if app_path:
+            base = Path(self._expand_path(str(app_path))).name.lower()
+            if base.endswith(".exe"):
+                exe_names.add(base)
+        exe_names.add(cleaned if cleaned.endswith(".exe") else cleaned + ".exe")
+        browsers = {"chrome.exe", "msedge.exe", "firefox.exe", "browser.exe", "opera.exe", "brave.exe"}
+        if cleaned in ("браузер", "browser", "хром", "edge") or (app_path and Path(str(app_path)).name.lower() in browsers):
+            exe_names.update(browsers)
+        try:
+            import psutil
+        except Exception:
+            return {"status": "error", "message": "psutil недоступен"}
+        killed = []
+        for proc in psutil.process_iter(["pid", "name"]):
+            try:
+                pname = (proc.info.get("name") or "").lower()
+                if pname in exe_names:
+                    proc.terminate()
+                    killed.append(pname)
+            except Exception:
+                continue
+        if killed:
+            return {"status": "ok", "message": f"Закрываю {cleaned} ({len(killed)} проц.)"}
+        if app_path or cleaned in self.apps:
+            return {"status": "ok", "message": f"{cleaned} сейчас не запущено"}
+        return {"status": "not_found"}
+
     def launch(self, app_name: str) -> Dict:
         """Запуск приложения."""
         app_name_lower = app_name.lower().strip()
 
         target = None
+        app_path = None
         if app_name_lower in self.apps:
             target = app_name_lower
+            app_path = self.apps[target]
         else:
             cleaned = self._clean_app_name(app_name)
             if cleaned in self.apps:
                 target = cleaned
+                app_path = self.apps[target]
             elif cleaned:
                 matches = [k for k in self.apps if k in cleaned or cleaned in k]
                 if matches:
                     target = max(matches, key=len)
+                    app_path = self.apps[target]
 
-        if not target:
+        resolved = None
+        if app_path is None:
+            cleaned = self._clean_app_name(app_name) or app_name_lower
+            if cleaned:
+                resolved = self._resolve_launch_target(cleaned, cleaned)
+                if resolved is None and not cleaned.lower().endswith(".exe"):
+                    resolved = self._resolve_launch_target(cleaned + ".exe", cleaned)
+                if resolved is not None:
+                    target = cleaned
+                    app_path = cleaned
+
+        if target is None or (app_path is None and resolved is None):
             return {
                 "status": "error",
                 "message": f"Приложение '{app_name}' не найдено. Скажите 'добавь приложение {app_name}'"
             }
 
-        app_path = self.apps[target]
-        resolved = self._resolve_launch_target(app_path, target)
+        if resolved is None:
+            resolved = self._resolve_launch_target(str(app_path), target)
         # Если Chrome не установлен — пробуем Edge/Firefox/Yandex, затем браузер по умолчанию
         if resolved is None and str(app_path).lower() in ("chrome.exe", "chrome"):
             for alt in ("msedge.exe", "firefox.exe", "browser.exe"):

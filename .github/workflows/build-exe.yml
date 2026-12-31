@@ -54,6 +54,21 @@ jobs:
           pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt
         shell: pwsh
 
+      - name: Run unit tests
+        run: |
+          $env:PYTHONUTF8 = "1"
+          $env:PYTHONIOENCODING = "utf-8"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          python -m unittest discover -s tests -v
+        shell: pwsh
+
+      - name: Smoke test Windows app launcher
+        run: |
+          $env:PYTHONUTF8 = "1"
+          $env:PYTHONIOENCODING = "utf-8"
+          python -c "import logging,time,psutil; from types import SimpleNamespace; from modules.app_launcher import AppLauncher; l=AppLauncher(SimpleNamespace(logger=logging.getLogger('t'))); r=l.launch('notepad'); print(r); assert r['status']=='ok', r; time.sleep(1.5); procs=[p for p in psutil.process_iter(['name']) if 'notepad' in (p.info.get('name') or '').lower()]; print('notepad procs:', len(procs)); [p.terminate() for p in procs]; assert procs, 'notepad did not start'"
+        shell: pwsh
+
       - name: Download Piper voice models
         run: |
           python -m piper.download_voices en_GB-alan-medium --download-dir models/tts
@@ -84,6 +99,11 @@ jobs:
           # config.json указывает на скачанную модель (она попадёт в exe и установщик)
           python -c "import json,os; p='config.json'; c=json.load(open(p,encoding='utf-8')); c['ai']['llama_cpp']['model_path']='models/llm/'+os.environ['JARVIS_LLM_MODEL']+'-instruct-q4_k_m.gguf'; json.dump(c, open(p,'w',encoding='utf-8'), ensure_ascii=False, indent=2)"
           Get-ChildItem models\llm | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+          $f = Get-ChildItem models\llm\*.gguf | Select-Object -First 1
+          if (-not $f) { Write-Error "GGUF model not found for checksum"; exit 1 }
+          $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($f.Name)" | Set-Content models\llm\SHA256SUMS.txt -Encoding ascii
+          Write-Host "✅ SHA256SUMS.txt: $hash  $($f.Name)"
 
       - name: Download cloudflared (remote access tunnel)
         run: |
@@ -125,6 +145,26 @@ jobs:
             Write-Error "❌ cloudflared.exe не попал в сборку (нужен для удалённого доступа)"
             exit 1
           }
+        shell: pwsh
+
+      - name: Code sign executable (optional)
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CERT_PFX_BASE64) {
+            Write-Host "ℹ️ Сертификат подписи не задан (secrets.WIN_CERT_PFX_BASE64) — пропуск подписи"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "jarvis_cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $signtool) { Write-Error "signtool.exe не найден"; exit 1 }
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p "$env:WIN_CERT_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 "dist\JARVIS\JARVIS.exe"
+          if ($LASTEXITCODE -ne 0) { Write-Error "Ошибка подписи exe"; exit 1 }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          Write-Host "✅ JARVIS.exe подписан"
         shell: pwsh
 
       - name: Prepare installer package
@@ -239,6 +279,28 @@ jobs:
             Write-Error "Inno Setup compilation failed"
             exit 1
           }
+        shell: pwsh
+
+      - name: Code sign installer (optional)
+        env:
+          WIN_CERT_PFX_BASE64: ${{ secrets.WIN_CERT_PFX_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CERT_PFX_BASE64) {
+            Write-Host "ℹ️ Сертификат подписи не задан — пропуск подписи установщика"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "jarvis_cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $signtool) { Write-Error "signtool.exe не найден"; exit 1 }
+          Get-ChildItem installer\output\*.exe | ForEach-Object {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p "$env:WIN_CERT_PASSWORD" /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+            if ($LASTEXITCODE -ne 0) { Write-Error "Ошибка подписи $($_.Name)"; exit 1 }
+            Write-Host "✅ Подписан: $($_.Name)"
+          }
+          Remove-Item $pfx -Force -ErrorAction SilentlyContinue
         shell: pwsh
 
       - name: Verify installer

@@ -69,6 +69,54 @@ def _install_early_crash_handler():
 
     sys.excepthook = _hook
 
+    # Ошибки в фоновых потоках (агенты, распознавание, TTS, updater) — тоже в crash.log
+    try:
+        import threading as _threading
+        _orig_thread_hook = getattr(_threading, "excepthook", None)
+
+        def _thread_hook(args):
+            try:
+                tb = "".join(traceback.format_exception(
+                    args.exc_type, args.exc_value, args.exc_traceback
+                ))
+                tname = getattr(getattr(args, "thread", None), "name", "?")
+                _append_log("crash.log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Поток {tname}:\n{tb}")
+            except Exception:
+                pass
+            if callable(_orig_thread_hook):
+                try:
+                    _orig_thread_hook(args)
+                except Exception:
+                    pass
+
+        _threading.excepthook = _thread_hook
+    except Exception:
+        pass
+
+    # Необработанные исключения в __del__/финализаторах
+    try:
+        _orig_unraisable = getattr(sys, "unraisablehook", None)
+
+        def _unraisable_hook(unraisable):
+            try:
+                tb = "".join(traceback.format_exception(
+                    unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback
+                )) if getattr(unraisable, "exc_traceback", None) is not None else str(
+                    getattr(unraisable, "exc_value", unraisable)
+                )
+                _append_log("crash.log", f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Unraisable:\n{tb}")
+            except Exception:
+                pass
+            if callable(_orig_unraisable):
+                try:
+                    _orig_unraisable(unraisable)
+                except Exception:
+                    pass
+
+        sys.unraisablehook = _unraisable_hook
+    except Exception:
+        pass
+
     # Аварийные падения на уровне native-кода (access violation, abort и т.п.)
     try:
         import faulthandler
@@ -282,8 +330,12 @@ def main():
         except Exception as e:
             print(f"JARVIS уже запущен: {e}")
         return
+    try:
+        from core import __version__ as _app_ver
+    except Exception:
+        _app_ver = "2.1.0"
     print("=" * 50)
-    print("  JARVIS Ultimate v2.0.0")
+    print(f"  JARVIS Ultimate v{_app_ver}")
     print("  AI Assistant with Learning Capabilities")
     print("=" * 50)
     print()

@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Optional, Dict, List, Tuple
+from typing import Optional, Dict, List, Tuple, Callable
 
 REPO = "Lucifer64-ai/jarvis-ultimate-v2"
 BRANCH = "main"
@@ -66,8 +66,20 @@ def overlay_dir() -> Path:
     return updates_dir() / "overlay"
 
 
+def overlay_backup_dir() -> Path:
+    return updates_dir() / "overlay_backup"
+
+
 def manifest_path() -> Path:
     return updates_dir() / "manifest.json"
+
+
+def _git_blob_sha(data: bytes) -> str:
+    """Git blob SHA-1 — совпадает с sha в GitHub trees API для проверки целостности."""
+    h = hashlib.sha1()
+    h.update(f"blob {len(data)}\0".encode("ascii"))
+    h.update(data)
+    return h.hexdigest()
 
 
 def _enabled() -> bool:
@@ -131,6 +143,8 @@ def _wanted(path: str) -> bool:
     low = path.replace("\\", "/")
     if any(low.startswith(p) for p in SKIP_PREFIXES):
         return False
+    if low in ("config.json", ".env", ".env.example"):
+        return False  # пользовательские настройки не перезаписываем
     ext = os.path.splitext(low)[1].lower()
     return ext in UPDATE_EXTS
 
@@ -224,27 +238,78 @@ def check_for_updates(verbose: bool = True) -> dict:
     return out
 
 
-def apply_update(verbose: bool = True, max_files: int = 200) -> dict:
-    """Скачать изменённые файлы в overlay и сохранить манифест."""
+def _backup_overlay() -> None:
+    """Сохранить копию текущего overlay для отката."""
+    ov = overlay_dir()
+    backup = overlay_backup_dir()
+    try:
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        if ov.is_dir():
+            shutil.copytree(ov, backup)
+    except Exception:
+        pass
+
+
+def rollback_overlay() -> bool:
+    """Откатить overlay к предыдущей версии (или к встроенному коду)."""
+    ov = overlay_dir()
+    backup = overlay_backup_dir()
+    try:
+        if backup.is_dir():
+            if ov.exists():
+                shutil.rmtree(ov, ignore_errors=True)
+            shutil.copytree(backup, ov)
+            shutil.rmtree(backup, ignore_errors=True)
+            return True
+    except Exception:
+        pass
+    return reset_overlay()
+
+
+def apply_update(verbose: bool = True, max_files: int = 200,
+                 progress: Optional[Callable[[str], None]] = None) -> dict:
+    """Скачать изменённые файлы в overlay с проверкой SHA и сохранить манифест."""
     info = check_for_updates(verbose=verbose)
-    result = {"status": info["status"], "downloaded": [], "failed": []}
+    result = {"status": info["status"], "downloaded": [], "failed": [], "verified": 0}
     if info["status"] != "available":
         return result
     ov = overlay_dir()
     ov.mkdir(parents=True, exist_ok=True)
+    _backup_overlay()
     local = _local_manifest()
     files: Dict[str, str] = dict(local.get("files", {}))
     downloaded = []
     failed = []
-    for path in info["changed"][:max_files]:
+    remote = _remote_tree()
+    remote_files = remote.get("files", {}) if remote else {}
+    changed = info["changed"][:max_files]
+    for idx, path in enumerate(changed, 1):
+        try:
+            if progress:
+                progress(f"Загрузка {idx}/{len(changed)}: {path}")
+        except Exception:
+            pass
         url = RAW_BASE.format(repo=REPO, branch=BRANCH) + path
+        expected_sha = remote_files.get(path)
         data = _fetch_bytes(url)
         if data is None:
             failed.append(path)
             continue
         if len(data) > MAX_FILE_SIZE:
-            failed.append(path)
+            failed.append(path + " (слишком большой)")
             continue
+        # Проверка целостности по git blob SHA из официального GitHub trees API
+        if expected_sha and _git_blob_sha(data) != expected_sha:
+            failed.append(path + " (SHA mismatch)")
+            continue
+        # Проверка синтаксиса Python перед записью (чтобы не сломать запуск)
+        if path.endswith((".py", ".pyw")):
+            try:
+                compile(data.decode("utf-8"), str(ov / path), "exec")
+            except Exception as e:
+                failed.append(f"{path} (syntax: {e})")
+                continue
         target = ov / path
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -252,16 +317,22 @@ def apply_update(verbose: bool = True, max_files: int = 200) -> dict:
             tmp.write_bytes(data)
             os.replace(tmp, target)
             downloaded.append(path)
+            result["verified"] += 1
         except Exception:
             failed.append(path)
-        # обновляем sha в локальном манифесте, даже если не скачали (не блокируем повторы)
-        remote_sha = info.get("changed") and None  # noqa
-    # Перечитаем дерево, чтобы получить sha новых файлов
-    remote = _remote_tree()
+    # Обновляем манифест: неудачные/непроверенные файлы оставляем для повтора
+    new_files: Dict[str, str] = {}
     if remote is not None:
+        new_files = {p: s for p, s in remote["files"].items() if _wanted(p)}
+        for f in failed:
+            raw_path = f.split(" (", 1)[0]
+            new_files.pop(raw_path, None)
         from core import __version__ as _ver
-        files = {p: s for p, s in remote["files"].items() if _wanted(p)}
-        _save_manifest({"commit": remote["commit"], "app_version": _ver, "files": files})
+        _save_manifest({
+            "commit": remote["commit"],
+            "app_version": _ver,
+            "files": new_files,
+        })
     result["downloaded"] = downloaded
     result["failed"] = failed
     result["status"] = "updated" if downloaded else ("failed" if failed else info["status"])
@@ -358,4 +429,7 @@ def update_summary() -> dict:
         "commit": local.get("commit"),
         "overlay_dir": str(overlay_dir()),
         "files": len(local.get("files", {})),
+        "has_overlay": overlay_dir().is_dir() and any(overlay_dir().iterdir()) if overlay_dir().is_dir() else False,
+        "has_backup": overlay_backup_dir().is_dir(),
+        "exe_sig": local.get("exe_sig"),
     }

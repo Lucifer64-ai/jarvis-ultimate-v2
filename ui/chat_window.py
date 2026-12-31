@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QBrush
 from PyQt5.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
@@ -52,6 +52,8 @@ class ChatWindow(QWidget):
     response_ready = pyqtSignal(str, str)   # user_text, response
     voice_message = pyqtSignal(str, str)    # recognized text, response
     device_approval_requested = pyqtSignal(object)  # Steam Guard-подтверждение
+    status_message = pyqtSignal(str)        # системные статусы (загрузка модели и т.п.)
+    ptt_requested = pyqtSignal()            # глобальная горячая клавиша Ctrl+Alt+J
 
     def __init__(self, brain=None):
         super().__init__()
@@ -167,6 +169,8 @@ class ChatWindow(QWidget):
         self.response_ready.connect(self._on_response)
         self.voice_message.connect(self._on_voice_message)
         self.device_approval_requested.connect(self._on_device_approval_requested)
+        self.status_message.connect(self.add_system)
+        self.ptt_requested.connect(self._toggle_mic_hotkey)
 
         if brain is not None:
             try:
@@ -179,11 +183,81 @@ class ChatWindow(QWidget):
                 brain.register_device_approval_handler(self._approval_handler)
             except Exception:
                 pass
+            try:
+                if hasattr(brain, "register_status_callback"):
+                    brain.register_status_callback(self._emit_status_message)
+            except Exception:
+                pass
+            try:
+                if hasattr(brain, "register_quit_handler"):
+                    brain.register_quit_handler(self.quit_application)
+            except Exception:
+                pass
+
+        self._global_hotkey = None
+        self._ptt_shortcut = None
+        self._setup_hotkeys()
 
         self.add_system(
             "Чат с JARVIS готов. Пишите сюда или говорите голосом "
-            "(слово-активация «Джарвис»)."
+            "(слово-активация «Джарвис», push-to-talk Ctrl+Alt+J)."
         )
+        try:
+            if brain is not None and not bool(brain.config.get("ui.onboarding_done", False)):
+                QTimer.singleShot(1200, self._start_onboarding)
+        except Exception:
+            pass
+
+    def _setup_hotkeys(self):
+        try:
+            from PyQt5.QtWidgets import QShortcut
+            from PyQt5.QtGui import QKeySequence
+            self._ptt_shortcut = QShortcut(QKeySequence("Ctrl+Alt+J"), self)
+            self._ptt_shortcut.activated.connect(self._toggle_mic_hotkey)
+        except Exception:
+            pass
+        try:
+            from ui.global_hotkey import register_push_to_talk
+            self._global_hotkey = register_push_to_talk(self.ptt_requested.emit)
+        except Exception:
+            self._global_hotkey = None
+
+    def _toggle_mic_hotkey(self):
+        vr = getattr(self.brain, "voice_recognizer", None)
+        if vr is None:
+            return
+        try:
+            if getattr(vr, "is_listening", False):
+                vr.stop_listening()
+                self.add_system("Микрофон выключен (Ctrl+Alt+J).")
+            else:
+                vr.start_listening()
+                self.add_system("Слушаю (Ctrl+Alt+J).")
+        except Exception:
+            pass
+
+    def _emit_status_message(self, text: str) -> None:
+        try:
+            self.status_message.emit(str(text))
+        except Exception:
+            pass
+
+    def _start_onboarding(self):
+        try:
+            self.add_system(
+                "Первый запуск: проверьте микрофон, голос, модель ИИ и при желании "
+                "подключите телефон в окне настроек."
+            )
+        except Exception:
+            pass
+        try:
+            self.show_settings_dialog()
+            cfg = getattr(self.brain, "config", None)
+            if cfg is not None:
+                cfg.set("ui.onboarding_done", True)
+                cfg.save()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ UI helpers
     def _add_bubble(self, sender: str, text: str, user: bool = False) -> None:
@@ -647,6 +721,13 @@ class ChatWindow(QWidget):
 
     def quit_application(self) -> None:
         self._allow_close = True
+        try:
+            if getattr(self, "_global_hotkey", None):
+                from ui.global_hotkey import unregister_push_to_talk
+                unregister_push_to_talk(self._global_hotkey)
+                self._global_hotkey = None
+        except Exception:
+            pass
         try:
             if self.brain is not None and hasattr(self.brain, "stop"):
                 self.brain.stop()

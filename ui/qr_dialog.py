@@ -14,6 +14,7 @@ class QRDialog(QDialog):
     """Показывает QR-код для подключения Android-приложения JARVIS."""
 
     tunnel_ready = pyqtSignal(object)
+    check_result = pyqtSignal(str)
 
     def __init__(self, brain, parent=None):
         super().__init__(parent)
@@ -100,14 +101,18 @@ class QRDialog(QDialog):
         self.copy_btn.clicked.connect(self._copy)
         self.refresh_btn = QPushButton("Обновить QR")
         self.refresh_btn.clicked.connect(self.refresh)
+        self.check_btn = QPushButton("🔌 Проверить соединение")
+        self.check_btn.clicked.connect(self.check_connection)
         self.close_btn = QPushButton("Закрыть")
         self.close_btn.clicked.connect(self.close)
         row.addWidget(self.copy_btn)
         row.addWidget(self.refresh_btn)
+        row.addWidget(self.check_btn)
         row.addWidget(self.close_btn)
         layout.addLayout(row)
 
         self.tunnel_ready.connect(self._on_tunnel_ready)
+        self.check_result.connect(self._on_check_result)
 
         try:
             mgr = self._ensure_manager()
@@ -205,7 +210,7 @@ class QRDialog(QDialog):
             )
         else:
             ip = qr_data.get("server_ip")
-            kind = "Tailscale VPN" if str(ip).startswith("100.") else "локальная сеть"
+            kind = "Tailscale VPN (стабильный адрес)" if str(ip).startswith("100.") else "локальная сеть"
             self.info.setText(
                 f"Режим: {kind}   IP: {ip}:{qr_data.get('server_port')}\n"
                 "QR действует 5 минут"
@@ -271,6 +276,62 @@ class QRDialog(QDialog):
                 "Показан локальный QR (Wi-Fi/Tailscale). Проверьте интернет на ПК."
             )
             self.refresh_btn.setEnabled(True)
+
+    def check_connection(self):
+        self.check_btn.setEnabled(False)
+        self.hint.setText("Проверяю доступность серверов и туннеля…")
+        threading.Thread(target=self._check_worker, daemon=True).start()
+
+    def _check_worker(self):
+        import socket
+        try:
+            import json as _json
+            data = _json.loads(self._json or "{}")
+            mgr = self._ensure_manager()
+            lines = []
+            try:
+                api_port = int(self.brain.config.mobile_api_port)
+            except Exception:
+                api_port = 8080
+            # Локальные серверы
+            for name, port in (("WebSocket", mgr.server_port), ("API", api_port)):
+                try:
+                    s = socket.create_connection(("127.0.0.1", int(port)), timeout=2)
+                    s.close()
+                    lines.append(f"Локальный {name} 127.0.0.1:{port}: OK")
+                except Exception as e:
+                    lines.append(f"Локальный {name} 127.0.0.1:{port}: НЕДОСТУПЕН ({e})")
+            if data.get("ws_url"):
+                host = str(data.get("ws_url")).replace("wss://", "https://").replace("ws://", "http://")
+                try:
+                    import urllib.request
+                    import urllib.error
+                    req = urllib.request.Request(host, headers={"User-Agent": "JARVIS-check"})
+                    try:
+                        with urllib.request.urlopen(req, timeout=8) as resp:
+                            code = resp.status
+                    except urllib.error.HTTPError as he:
+                        code = he.code
+                    lines.append(f"Туннель {host}: доступен (HTTP {code})")
+                except Exception as e:
+                    lines.append(f"Туннель {host}: ОШИБКА ({e})")
+            else:
+                ip = data.get("server_ip")
+                port = data.get("server_port")
+                if ip and port:
+                    try:
+                        s = socket.create_connection((ip, int(port)), timeout=3)
+                        s.close()
+                        lines.append(f"Адрес {ip}:{port}: доступен")
+                    except Exception as e:
+                        lines.append(f"Адрес {ip}:{port}: НЕДОСТУПЕН ({e})")
+            self.check_result.emit("\n".join(lines))
+        except Exception as e:
+            self.check_result.emit(f"Ошибка проверки: {e}")
+
+    def _on_check_result(self, text: str):
+        self.check_btn.setEnabled(True)
+        self.hint.setText(text)
 
     def _copy(self):
         try:

@@ -1,6 +1,7 @@
 """JARVIS Brain - Главный контроллер и обработка команд"""
 
 import logging
+import re
 import time
 from typing import Dict, Optional
 from pathlib import Path
@@ -84,6 +85,8 @@ class JarvisBrain:
         self.quiet_mode = False
         self._speaking_until = 0.0
         self._recent_spoken = []
+        self._ui_status_callbacks = []
+        self._quit_handler = None
         self.gui_enabled = self.config.get("ui.hud_enabled", True)
         self.logger.info("JARVIS Brain инициализирован")
         self._init_modules()
@@ -99,6 +102,7 @@ class JarvisBrain:
             handler = logging.StreamHandler()
             handler.setFormatter(fmt)
             logger.addHandler(handler)
+        logger.propagate = False
         # В оконной сборке stderr не виден — дублируем лог в logs/jarvis.log:
         # в пользовательский каталог и рядом с exe (чтобы логи было легко найти).
         try:
@@ -123,7 +127,10 @@ class JarvisBrain:
                     logs_dir.mkdir(parents=True, exist_ok=True)
                     log_file = str(logs_dir / "jarvis.log")
                     if not any(getattr(h, "baseFilename", None) == log_file for h in logger.handlers):
-                        fh = logging.FileHandler(log_file, encoding="utf-8")
+                        from logging.handlers import RotatingFileHandler
+                        fh = RotatingFileHandler(
+                            log_file, maxBytes=10 * 1024 * 1024, backupCount=3, encoding="utf-8"
+                        )
                         fh.setFormatter(fmt)
                         logger.addHandler(fh)
                 except Exception:
@@ -558,6 +565,27 @@ class JarvisBrain:
                     return True
         return False
 
+    def register_status_callback(self, callback):
+        """UI-колбэк для системных статусов (загрузка модели, уведомления)."""
+        try:
+            if not hasattr(self, "_ui_status_callbacks") or self._ui_status_callbacks is None:
+                self._ui_status_callbacks = []
+            if callback not in self._ui_status_callbacks:
+                self._ui_status_callbacks.append(callback)
+        except Exception:
+            pass
+
+    def _notify_ui_status(self, text: str):
+        for cb in list(getattr(self, "_ui_status_callbacks", []) or []):
+            try:
+                cb(str(text))
+            except Exception:
+                pass
+
+    def register_quit_handler(self, handler):
+        """UI-обработчик корректного завершения приложения по команде «закройся»."""
+        self._quit_handler = handler
+
     def register_device_approval_handler(self, handler):
         """Зарегистрировать UI-обработчик подтверждения нового устройства (Steam Guard-стиль)."""
         self._device_approval_handler = handler
@@ -912,6 +940,13 @@ class JarvisBrain:
         apps = getattr(self.app_launcher, "apps", {})
         if cleaned in apps or any(k in cleaned for k in apps if len(k) >= 3):
             return self._launch_app_with_report(low)
+        # Автопоиск установленных приложений (меню Пуск / реестр) по имени
+        try:
+            if cleaned and hasattr(self.app_launcher, "can_launch"):
+                if self.app_launcher.can_launch(cleaned):
+                    return self._launch_app_with_report(low)
+        except Exception:
+            pass
         return None
 
     def _launch_app_with_report(self, text_lower: str) -> Dict:
@@ -976,13 +1011,110 @@ class JarvisBrain:
             }
         return None
 
+    def _handle_control_commands(self, text_lower: str):
+        """Локальные команды управления самим JARVIS (без LLM)."""
+        quit_phrases = (
+            "закройся", "закрыйся", "закрой джарвис", "закрой jarvis",
+            "выключись", "выход jarvis", "выход джарвис",
+            "заверши работу джарвис", "заверши работу jarvis",
+            "закрой себя", "выключи джарвис",
+        )
+        if text_lower in quit_phrases or text_lower.startswith("закройся") or text_lower.startswith("закрыйся"):
+            self._notify_ui_status("Завершаю работу, Сэр.")
+            handler = getattr(self, "_quit_handler", None)
+            if callable(handler):
+                import threading as _th
+                _th.Timer(1.0, handler).start()
+            else:
+                self.running = False
+            return {"status": "ok", "message": "Завершаю работу, Сэр."}
+        if any(p in text_lower for p in ("выключи микрофон", "отключи микрофон", "перестань слушать")):
+            try:
+                if self.voice_recognizer:
+                    self.voice_recognizer.stop_listening()
+            except Exception:
+                pass
+            return {"status": "ok", "message": "Микрофон выключен, Сэр. Для включения скажите «включи микрофон»."}
+        if any(p in text_lower for p in ("включи микрофон", "начни слушать")):
+            try:
+                if self.voice_recognizer:
+                    self.voice_recognizer.start_listening()
+            except Exception:
+                pass
+            return {"status": "ok", "message": "Микрофон включён, Сэр."}
+        return None
+
+    def _handle_add_app_command(self, text: str) -> Dict:
+        if not getattr(self, "app_launcher", None):
+            return {"status": "error", "message": "Модуль запуска приложений недоступен"}
+        raw = re.sub(
+            r"^(джарвис[,\s]+)?(добавь|добавить)\s+приложение\s*",
+            "", text.strip(), flags=re.IGNORECASE,
+        ).strip()
+        if not raw:
+            return {"status": "error", "message": "Укажите название: «добавь приложение фотошоп»"}
+        name, path = raw, ""
+        for sep in (" путь ", " в ", " = ", " -> ", " — ", " - "):
+            if sep in raw:
+                name, path = raw.split(sep, 1)
+                break
+        if not path:
+            m = re.search(r"\s+([A-Za-z]:\\.*|https?://\S+|/[^\s].*)$", raw)
+            if m:
+                path = m.group(1)
+                name = raw[:m.start()]
+        name = name.strip(" ,.!?\"'")
+        path = path.strip(" ,.!?\"'").strip('"')
+        if path:
+            return self.app_launcher.add_app(name, path)
+        if hasattr(self.app_launcher, "find_installed"):
+            found = self.app_launcher.find_installed(name)
+            if found:
+                return self.app_launcher.add_app(name, found)
+        return {
+            "status": "error",
+            "message": f"Не нашёл приложение «{name}». Скажите: добавь приложение {name} путь C:\\...\\app.exe",
+        }
+
+    def _handle_app_commands(self, text: str, text_lower: str):
+        if not getattr(self, "app_launcher", None):
+            return None
+        if any(p in text_lower for p in ("список приложений", "какие приложения", "доступные приложения")):
+            return self.app_launcher.list_apps()
+        if "добавь приложение" in text_lower or "добавить приложение" in text_lower:
+            return self._handle_add_app_command(text)
+        if any(p in text_lower for p in ("найди приложения", "обнови список приложений", "просканируй приложения")):
+            if hasattr(self.app_launcher, "discover_installed_apps"):
+                res = self.app_launcher.discover_installed_apps()
+                return {"status": "ok", "message": res.get("message", "Список приложений обновлён")}
+        m = re.match(r"^(закрой|закрыть|заверши)\s+(.+)$", text_lower.strip())
+        if m:
+            target = m.group(2).strip(" .!?")
+            if any(w in target for w in ("компьютер", "пк", "сеанс", "систему", "windows", "jarvis", "джарвис")):
+                return None
+            if hasattr(self.app_launcher, "close_app"):
+                res = self.app_launcher.close_app(target)
+                if isinstance(res, dict) and res.get("status") != "not_found":
+                    return res
+        return None
+
     def _process_command_inner(self, text: str, text_lower: str) -> Dict:
         """Внутренняя обработка команды (без обновления статуса HUD)."""
+        # Локальные команды управления JARVIS (закрытие, микрофон)
+        control = self._handle_control_commands(text_lower)
+        if control is not None:
+            return control
+
         # Опасные действия требуют подтверждения ДО любых обработчиков
         # (CommandProcessor тоже умеет вызывать system.shutdown).
         confirmation = self._handle_destructive_request(text, text_lower)
         if confirmation is not None:
             return confirmation
+
+        # Команды приложений (список/добавить/закрыть)
+        app_cmd = self._handle_app_commands(text, text_lower)
+        if app_cmd is not None:
+            return app_cmd
 
         # Сначала пробуем CommandProcessor (с ML)
         if self.command_processor:
@@ -1816,7 +1948,10 @@ class JarvisBrain:
         if not self.weather_module:
             return {"status": "error", "message": "Модуль погоды не загружен"}
 
-        city = "Москва"
+        try:
+            city = str(self.config.get("weather.city", "Москва") or "Москва")
+        except Exception:
+            city = "Москва"
         cities = ["москва", "санкт-петербург", "питер", "новосибирск", "екатеринбург", "казань", "нижний новгород"]
 
         for c in cities:
@@ -1824,7 +1959,13 @@ class JarvisBrain:
                 city = c.capitalize()
                 break
 
-        return self.weather_module.get_weather(city)
+        res = self.weather_module.get_weather(city)
+        if isinstance(res, dict) and res.get("status") == "ok" and not res.get("message"):
+            try:
+                res["message"] = self.weather_module.format_weather_message(res)
+            except Exception:
+                pass
+        return res
 
     def _handle_currency_command(self, text: str) -> Dict:
         """Обработка команды курса валют."""
@@ -1836,7 +1977,13 @@ class JarvisBrain:
         """Обработка команды новостей."""
         if not self.news_module:
             return {"status": "error", "message": "Модуль новостей не загружен"}
-        return self.news_module.get_news()
+        res = self.news_module.get_news()
+        if isinstance(res, dict) and res.get("status") == "ok" and not res.get("message"):
+            try:
+                res["message"] = self.news_module.format_news_message(res)
+            except Exception:
+                pass
+        return res
 
     def start(self):
         """Запуск системы JARVIS."""
