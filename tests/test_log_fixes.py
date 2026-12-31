@@ -130,6 +130,82 @@ class ToastFallbackTests(unittest.TestCase):
         self.assertEqual(brain.logger.warning.call_count, 1)
 
 
+class MicrophoneNameTests(unittest.TestCase):
+    @staticmethod
+    def _mojibake(text: str) -> str:
+        return text.encode("utf-8").decode("cp1251")
+
+    def test_mojibake_is_fixed(self):
+        from voice.recognizer import _decode_device_name
+
+        raw = self._mojibake("Микрофон (Realtek(R) Audio)")
+        self.assertEqual(_decode_device_name(raw), "Микрофон (Realtek(R) Audio)")
+        self.assertEqual(_decode_device_name("Уже нормальный текст"), "Уже нормальный текст")
+        self.assertEqual(_decode_device_name(b"Headset Microphone"), "Headset Microphone")
+
+    def test_list_microphones_filters_outputs_and_decodes(self):
+        from voice.recognizer import VoiceRecognizer
+        import types
+
+        names = [
+            self._mojibake("Микрофон (Realtek)"),
+            "Speakers (Realtek) Output",
+            self._mojibake("Стерео микшер"),
+        ]
+
+        class FakePA:
+            def get_device_count(self):
+                return len(names)
+
+            def get_device_info_by_index(self, idx):
+                return {
+                    "name": names[idx],
+                    "maxInputChannels": [2, 0, 1][idx],
+                }
+
+            def terminate(self):
+                pass
+
+        fake_pyaudio = types.ModuleType("pyaudio")
+        fake_pyaudio.PyAudio = lambda: FakePA()
+        vr = VoiceRecognizer.__new__(VoiceRecognizer)
+        with patch.dict(sys.modules, {"pyaudio": fake_pyaudio}):
+            result = vr.list_microphones()
+        self.assertEqual(result, [
+            (0, "Микрофон (Realtek)"),
+            (2, "Стерео микшер"),
+        ])
+
+
+class ModelSearchRootTests(unittest.TestCase):
+    def test_finds_bundled_gguf_in_internal_when_config_path_missing(self):
+        from ai.llama_cpp_integration import LlamaCppIntegration
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            exe = root / "JARVIS.exe"
+            exe.write_text("x", encoding="utf-8")
+            internal = root / "_internal"
+            gguf = internal / "models" / "llm" / "qwen-test.gguf"
+            gguf.parent.mkdir(parents=True)
+            gguf.write_bytes(b"x")
+
+            llama = LlamaCppIntegration.__new__(LlamaCppIntegration)
+            llama.logger = Mock()
+            llama.model_path = "models/llm/missing-14b.gguf"
+            llama.model_dir = root / "models" / "llm"
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(root)
+                with patch.object(sys, "frozen", True, create=True), \
+                        patch.object(sys, "_MEIPASS", str(internal), create=True), \
+                        patch.object(sys, "executable", str(exe)):
+                    found = llama._resolve_model()
+                self.assertEqual(found, gguf)
+            finally:
+                os.chdir(old_cwd)
+
+
 class AppLauncherLaunchTests(unittest.TestCase):
     def setUp(self):
         from core.brain import JarvisBrain

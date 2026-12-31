@@ -14,6 +14,34 @@ from typing import Dict, Optional, Callable, List
 from pathlib import Path
 
 
+def _decode_device_name(name) -> str:
+    """Исправить «кракозябры» в именах аудиоустройств Windows (UTF-8/CP1251)."""
+    if name is None:
+        return ""
+    if isinstance(name, (bytes, bytearray)):
+        raw = bytes(name)
+        for enc in ("utf-8", "cp1251", "cp1252", "latin-1"):
+            try:
+                name = raw.decode(enc)
+                break
+            except Exception:
+                continue
+        else:
+            name = raw.decode("utf-8", "replace")
+    text = str(name).strip()
+    if not text:
+        return ""
+    # UTF-8-байты, ошибочно декодированные как CP1251/CP1252/CP866
+    for enc in ("cp1251", "cp1252", "cp866"):
+        try:
+            fixed = text.encode(enc).decode("utf-8")
+        except Exception:
+            continue
+        if fixed and fixed != text and all(ch.isprintable() or ch.isspace() for ch in fixed):
+            return fixed.strip()
+    return text
+
+
 class VoiceRecognizer:
     """Распознавание речи с поддержкой offline и online режимов."""
 
@@ -132,21 +160,44 @@ class VoiceRecognizer:
                 continue
         return None
 
+    @staticmethod
+    def _is_input_device(index: int):
+        """True/False для индекса PyAudio; None — если проверить не удалось."""
+        try:
+            import pyaudio
+            pa = pyaudio.PyAudio()
+            try:
+                info = pa.get_device_info_by_index(int(index))
+                return int(info.get("maxInputChannels", 0) or 0) > 0
+            finally:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+        except Exception:
+            return None
+
     def _create_microphone(self, sr):
         """Создать Microphone с учётом voice.microphone_index и залогировать устройство."""
         kwargs = {}
         try:
             idx_cfg = self.config.get("voice.microphone_index", None)
             if idx_cfg is not None and str(idx_cfg).strip().lower() not in ("", "default", "auto"):
-                kwargs["device_index"] = int(idx_cfg)
+                idx = int(idx_cfg)
+                if self._is_input_device(idx) is False:
+                    self.logger.warning(
+                        f"Сохранённый микрофон index={idx} не является входным устройством — использую системный по умолчанию"
+                    )
+                else:
+                    kwargs["device_index"] = idx
         except Exception:
             pass
         mic = sr.Microphone(**kwargs)
         try:
             names = sr.Microphone.list_microphone_names()
             idx = getattr(mic, "device_index", None)
-            name = names[idx] if isinstance(idx, int) and 0 <= idx < len(names) else "default"
-            self.logger.info(f"Микрофон: {name} (index={idx})")
+            raw = names[idx] if isinstance(idx, int) and 0 <= idx < len(names) else "по умолчанию"
+            self.logger.info(f"Микрофон: {_decode_device_name(raw)} (index={idx})")
         except Exception:
             pass
         return mic
@@ -216,10 +267,51 @@ class VoiceRecognizer:
         return {"status": "ok", "message": "Слушаю остановлено"}
 
     def list_microphones(self):
-        """Список входных устройств: [(index, name), ...]."""
+        """Список входных устройств: [(index, name), ...] с корректной кодировкой.
+
+        Использует PyAudio напрямую: только устройства с maxInputChannels > 0
+        (выходы/динамики в список микрофонов не попадают), имена исправляются
+        от типичной ошибки кодировки Windows (UTF-8, прочитанный как CP1251).
+        """
+        try:
+            import pyaudio
+            pa = pyaudio.PyAudio()
+            try:
+                result = []
+                for i in range(pa.get_device_count()):
+                    try:
+                        info = pa.get_device_info_by_index(i)
+                    except Exception:
+                        continue
+                    try:
+                        max_in = int(info.get("maxInputChannels", 0) or 0)
+                    except Exception:
+                        max_in = 0
+                    if max_in <= 0:
+                        continue
+                    name = _decode_device_name(info.get("name", ""))
+                    if name:
+                        result.append((i, name))
+                if result:
+                    return result
+            finally:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # Fallback через SpeechRecognition (если PyAudio недоступен напрямую)
         try:
             import speech_recognition as sr
-            return list(enumerate(sr.Microphone.list_microphone_names()))
+            result = []
+            for idx, raw in enumerate(sr.Microphone.list_microphone_names()):
+                name = _decode_device_name(raw)
+                low = name.lower()
+                if "output" in low and "input" not in low:
+                    continue
+                result.append((idx, name))
+            return result
         except Exception:
             return []
 
@@ -228,6 +320,8 @@ class VoiceRecognizer:
         try:
             import speech_recognition as sr
             idx = None if index in (None, "", "default", "auto") else int(index)
+            if idx is not None and self._is_input_device(idx) is False:
+                return {"status": "error", "message": f"Устройство {idx} не является микрофоном (входом)"}
             new_mic = sr.Microphone(device_index=idx)
             was_listening = bool(self.is_listening)
             if was_listening:

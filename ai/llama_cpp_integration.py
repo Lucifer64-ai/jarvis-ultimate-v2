@@ -82,17 +82,32 @@ class LlamaCppIntegration:
             )
 
     def _search_roots(self) -> List[Path]:
-        """Где искать модель: cwd, каталог exe, встроенные данные (_MEIPASS)."""
+        """Где искать модель: cwd, каталог exe, _internal и встроенные данные (_MEIPASS)."""
         roots = [Path.cwd(), self.model_dir]
         try:
             import sys
             if getattr(sys, "frozen", False):
-                roots.insert(1, Path(sys.executable).resolve().parent)
-                if getattr(sys, "_MEIPASS", None):
-                    roots.insert(2, Path(sys._MEIPASS))
+                exe_dir = Path(sys.executable).resolve().parent
+                roots.insert(1, exe_dir)
+                internal = exe_dir / "_internal"
+                if internal.is_dir():
+                    roots.insert(2, internal)
+                meipass = getattr(sys, "_MEIPASS", None)
+                if meipass:
+                    roots.insert(3, Path(meipass))
         except Exception:
             pass
-        return roots
+        out = []
+        seen = set()
+        for root in roots:
+            try:
+                key = str(root.resolve())
+            except Exception:
+                key = str(root)
+            if key not in seen:
+                seen.add(key)
+                out.append(root)
+        return out
 
     def _resolve_model(self) -> Optional[Path]:
         candidates = []
@@ -109,10 +124,19 @@ class LlamaCppIntegration:
                     return c
             except Exception:
                 pass
+        configured = str(self.model_path or "")
         for root in self._search_roots():
             try:
                 files = sorted((root / "models" / "llm").glob("*.gguf"))
                 if files:
+                    if configured and Path(configured).name != files[0].name:
+                        try:
+                            self.logger.info(
+                                "Локальная LLM: модель из config (%s) не найдена, использую встроенную %s",
+                                configured, files[0],
+                            )
+                        except Exception:
+                            pass
                     return files[0]
                 files = sorted(root.glob("*.gguf"))
                 if files:

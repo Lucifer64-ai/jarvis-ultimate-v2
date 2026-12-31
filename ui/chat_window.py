@@ -575,7 +575,15 @@ class ChatWindow(QWidget):
         if isinstance(res, dict) and res.get("status") == "ok":
             self._refresh_mics_menu()
             try:
-                self.add_system(f"Микрофон переключён: {'по умолчанию' if idx is None else idx}")
+                mic_name = "по умолчанию"
+                if idx is not None:
+                    mic_name = str(idx)
+                    if hasattr(vr, "list_microphones"):
+                        for i, n in vr.list_microphones():
+                            if i == idx:
+                                mic_name = f"{idx}: {n}"
+                                break
+                self.add_system(f"Микрофон переключён: {mic_name}")
             except Exception:
                 pass
         else:

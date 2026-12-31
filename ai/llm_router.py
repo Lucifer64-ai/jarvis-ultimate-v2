@@ -201,6 +201,17 @@ class LLMRouter:
 
     def _try_llama(self, message: str, context: str) -> Optional[Dict]:
         if not (self.llama_cpp and self.llama_cpp.is_ready()):
+            if self.llama_cpp is not None:
+                try:
+                    if not getattr(self.llama_cpp, "llama_installed", True):
+                        self.logger.warning("llama.cpp: библиотека llama-cpp-python недоступна в сборке")
+                    else:
+                        self.logger.warning(
+                            "llama.cpp: GGUF модель не найдена (%s)",
+                            getattr(self.llama_cpp, "model_path", ""),
+                        )
+                except Exception:
+                    pass
             return None
         self.current_provider = "llama_cpp"
         result = self.llama_cpp.chat(message, context)

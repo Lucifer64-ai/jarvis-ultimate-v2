@@ -123,55 +123,61 @@ def prepare_home(verbose: bool = True) -> Path:
             try:
                 llama_cfg = cfg.setdefault("ai", {}).setdefault("llama_cpp", {})
                 raw_model = str(llama_cfg.get("model_path", "") or "").strip()
-                if raw_model and not Path(raw_model).is_absolute():
-                    bundle = bundle_root()
-                    roots = [home, Path.cwd()]
+                bundle = bundle_root()
+                roots = [home, Path.cwd()]
+                if bundle is not None:
+                    roots.append(bundle)
+                try:
+                    if getattr(sys, "frozen", False):
+                        exe_dir = Path(sys.executable).resolve().parent
+                        roots.extend([exe_dir, exe_dir / "_internal"])
+                except Exception:
+                    pass
+                model_exists = False
+                if raw_model:
+                    try:
+                        if Path(raw_model).is_absolute():
+                            model_exists = Path(raw_model).is_file()
+                        else:
+                            for root in roots:
+                                try:
+                                    if (root / raw_model).is_file():
+                                        model_exists = True
+                                        break
+                                except Exception:
+                                    continue
+                    except Exception:
+                        model_exists = False
+                if not model_exists:
+                    # Сначала ищем актуальную модель во встроенной сборке
+                    gguf_roots = []
                     if bundle is not None:
-                        roots.append(bundle)
+                        gguf_roots.extend([
+                            bundle / "models" / "llm",
+                            bundle / "_internal" / "models" / "llm",
+                        ])
+                    gguf_roots.extend([home / "models" / "llm", Path.cwd() / "models" / "llm"])
                     try:
                         if getattr(sys, "frozen", False):
                             exe_dir = Path(sys.executable).resolve().parent
-                            roots.extend([exe_dir, exe_dir / "_internal"])
+                            gguf_roots.extend([
+                                exe_dir / "models" / "llm",
+                                exe_dir / "_internal" / "models" / "llm",
+                            ])
                     except Exception:
                         pass
-                    model_exists = False
-                    for root in roots:
+                    found_model = None
+                    for root in gguf_roots:
                         try:
-                            if (root / raw_model).is_file():
-                                model_exists = True
+                            files = sorted(root.glob("*.gguf"))
+                            if files:
+                                found_model = files[0]
                                 break
                         except Exception:
                             continue
-                    if not model_exists:
-                        # Сначала ищем актуальную модель во встроенной сборке
-                        gguf_roots = []
-                        if bundle is not None:
-                            gguf_roots.extend([
-                                bundle / "models" / "llm",
-                                bundle / "_internal" / "models" / "llm",
-                            ])
-                        gguf_roots.extend([home / "models" / "llm", Path.cwd() / "models" / "llm"])
-                        try:
-                            if getattr(sys, "frozen", False):
-                                exe_dir = Path(sys.executable).resolve().parent
-                                gguf_roots.extend([
-                                    exe_dir / "models" / "llm",
-                                    exe_dir / "_internal" / "models" / "llm",
-                                ])
-                        except Exception:
-                            pass
-                        found_model = None
-                        for root in gguf_roots:
-                            try:
-                                files = sorted(root.glob("*.gguf"))
-                                if files:
-                                    found_model = files[0]
-                                    break
-                            except Exception:
-                                continue
-                        if found_model is not None:
-                            llama_cfg["model_path"] = f"models/llm/{found_model.name}"
-                            changed = True
+                    if found_model is not None:
+                        llama_cfg["model_path"] = f"models/llm/{found_model.name}"
+                        changed = True
             except Exception:
                 pass
             if changed:
