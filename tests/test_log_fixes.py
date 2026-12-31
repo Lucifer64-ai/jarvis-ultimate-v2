@@ -201,7 +201,8 @@ class ModelSearchRootTests(unittest.TestCase):
                         patch.object(sys, "_MEIPASS", str(internal), create=True), \
                         patch.object(sys, "executable", str(exe)):
                     found = llama._resolve_model()
-                self.assertEqual(found, gguf)
+                self.assertIsNotNone(found)
+                self.assertTrue(os.path.samefile(str(found), str(gguf)))
             finally:
                 os.chdir(old_cwd)
 
