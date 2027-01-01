@@ -7,6 +7,7 @@
  * - обработка push-уведомлений (type=notify).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { explainConnectionError } from './errors';
 
 export default class WebSocketService {
   constructor(url, options = {}) {
@@ -124,8 +125,10 @@ export default class WebSocketService {
 
         this.ws.onerror = (error) => {
           console.error('WebSocket ошибка:', error);
-          if (this.onError) this.onError(error);
-          settleErr(error instanceof Error ? error : new Error('Ошибка WebSocket'));
+          const raw = (error && error.message) ? error.message : 'Ошибка WebSocket';
+          const explained = explainConnectionError(raw);
+          if (this.onError) this.onError({ ...(error || {}), message: explained });
+          settleErr(new Error(explained));
         };
       } catch (e) {
         reject(e);

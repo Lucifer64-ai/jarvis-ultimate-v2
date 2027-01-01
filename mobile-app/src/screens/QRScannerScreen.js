@@ -6,6 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import connection from '../services/connection';
+import { explainConnectionError } from '../services/errors';
 import { colors, common, spacing } from '../theme';
 
 export default function QRScannerScreen({ navigation }) {
@@ -85,7 +86,7 @@ export default function QRScannerScreen({ navigation }) {
         });
         connected = true;
       } catch (e) {
-        connError = (e && e.message) || 'Не удалось подключиться';
+        connError = explainConnectionError((e && e.message) || 'Не удалось подключиться');
       } finally {
         setConnecting(false);
         setPendingCode('');

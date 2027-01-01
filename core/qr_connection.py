@@ -29,19 +29,26 @@ class QRConnectionManager:
         self.logger.info(f"QR Connection Manager инициализирован. IP: {self.server_ip}")
 
     def candidate_ips(self):
-        """Кандидаты IP для подключения: LAN (192.168/10/172.16) и Tailscale (100.64/10)."""
+        """Кандидаты IP для подключения: LAN (192.168/10/172.16) и Tailscale (100.64/10).
+
+        IP активного интерфейса (default route) ставится первым, чтобы не выбрать
+        случайно виртуальный адаптер/Hyper-V/VPN при нескольких сетевых картах.
+        """
         import socket
         ips = []
-        try:
-            for res in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-                ips.append(res[4][0])
-        except Exception:
-            pass
+        preferred = []
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.connect(("8.8.8.8", 80))
-            ips.append(sock.getsockname()[0])
+            pref_ip = sock.getsockname()[0]
             sock.close()
+            preferred.append(pref_ip)
+            ips.append(pref_ip)
+        except Exception:
+            pass
+        try:
+            for res in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.append(res[4][0])
         except Exception:
             pass
         # Tailscale IP (100.x), если установлен Tailscale
@@ -97,8 +104,23 @@ class QRConnectionManager:
         for ip in ips:
             if _valid(ip) and ip not in uniq:
                 uniq.append(ip)
-        uniq.sort(key=lambda x: (_score(x), x))
+        pref = [p for p in preferred if p in uniq]
+        uniq.sort(key=lambda x: (0 if x in pref else 1, _score(x), x))
         return uniq
+
+    def ip_labels(self):
+        """Подписи IP с именами сетевых адаптеров: {ip: 'Wi-Fi (Wi-Fi/LAN)'}."""
+        labels = {}
+        try:
+            import psutil
+            for iface, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    ip = getattr(addr, "address", None)
+                    if ip and ":" not in ip:
+                        labels.setdefault(ip, iface)
+        except Exception:
+            pass
+        return labels
 
     def _get_local_ip(self) -> str:
         """Лучший локальный IP (предпочитает Wi-Fi/LAN 192.168.x.x, а не VPN)."""

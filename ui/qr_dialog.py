@@ -1,12 +1,13 @@
 """Диалог подключения телефона к JARVIS: QR-код, локальная сеть и интернет-туннель."""
 
 import json
+import os
 import threading
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout,
+    QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout,
 )
 
 
@@ -96,6 +97,12 @@ class QRDialog(QDialog):
         mode_row.addWidget(self.tunnel_btn)
         layout.addLayout(mode_row)
 
+        self.fw_btn = QPushButton("🛡 Разрешить JARVIS в брандмауэре Windows (UAC)")
+        self.fw_btn.clicked.connect(self._open_firewall)
+        if os.name != "nt":
+            self.fw_btn.setEnabled(False)
+        layout.addWidget(self.fw_btn)
+
         row = QHBoxLayout()
         self.copy_btn = QPushButton("Копировать JSON")
         self.copy_btn.clicked.connect(self._copy)
@@ -117,17 +124,17 @@ class QRDialog(QDialog):
         try:
             mgr = self._ensure_manager()
             ips = mgr.candidate_ips() or [mgr.server_ip]
+            iface_labels = mgr.ip_labels() if hasattr(mgr, "ip_labels") else {}
         except Exception:
             ips = ["127.0.0.1"]
+            iface_labels = {}
         self.ip_combo.blockSignals(True)
-        for ip in ips:
-            label = ip
-            if ip.startswith("100."):
-                label = f"{ip}  (Tailscale VPN)"
-            elif ip.startswith("192.168."):
-                label = f"{ip}  (Wi-Fi/LAN)"
-            else:
-                label = f"{ip}  (локальная сеть)"
+        for idx_ip, ip in enumerate(ips):
+            kind = "Tailscale VPN" if ip.startswith("100.") else ("Wi-Fi/LAN" if ip.startswith("192.168.") else "локальная сеть")
+            iface = iface_labels.get(ip, "")
+            label = f"{ip} — {iface} ({kind})" if iface else f"{ip} ({kind})"
+            if idx_ip == 0 and len(ips) > 1:
+                label += " · основной"
             self.ip_combo.addItem(label, ip)
         self.ip_combo.blockSignals(False)
         self.ip_combo.currentIndexChanged.connect(self._on_ip_changed)
@@ -216,10 +223,11 @@ class QRDialog(QDialog):
                 "QR действует 5 минут"
             )
             self.hint.setText(
-                "1. Телефон и ПК в одной Wi-Fi сети (или оба в Tailscale).\n"
-                "2. Нажмите «Сканировать QR камерой» в приложении JARVIS.\n"
-                "3. При запросе брандмауэра Windows — разрешите доступ.\n"
-                "Нет общей сети? Нажмите «🌐 Через интернет»."
+                "1. Телефон и ПК в одной Wi-Fi сети: первые три цифры IP должны совпадать "
+                "(например, 192.168.2.x у обоих).\n"
+                "2. Если у ПК несколько сетевых адаптеров — выберите в списке «Сеть» IP вашей Wi-Fi сети.\n"
+                "3. Нажмите «Сканировать QR камерой» в приложении JARVIS, при запросе брандмауэра — разрешите доступ.\n"
+                "Нет общей сети или разные подсети? Нажмите «🌐 Через интернет»."
             )
 
     def use_local(self):
@@ -277,6 +285,17 @@ class QRDialog(QDialog):
             )
             self.refresh_btn.setEnabled(True)
 
+    def _open_firewall(self):
+        try:
+            from core.firewall import add_firewall_rules
+            res = add_firewall_rules()
+            if res.get("status") == "ok":
+                QMessageBox.information(self, "Брандмауэр", res.get("message", "Готово"))
+            else:
+                QMessageBox.warning(self, "Брандмауэр", res.get("message", "Ошибка"))
+        except Exception as e:
+            QMessageBox.warning(self, "Брандмауэр", f"Не удалось добавить правило: {e}")
+
     def check_connection(self):
         self.check_btn.setEnabled(False)
         self.hint.setText("Проверяю доступность серверов и туннеля…")
@@ -301,6 +320,13 @@ class QRDialog(QDialog):
                     lines.append(f"Локальный {name} 127.0.0.1:{port}: OK")
                 except Exception as e:
                     lines.append(f"Локальный {name} 127.0.0.1:{port}: НЕДОСТУПЕН ({e})")
+            if os.name == "nt":
+                try:
+                    from core.firewall import check_firewall_rules
+                    if not check_firewall_rules():
+                        lines.append("Брандмауэр Windows: правила JARVIS не найдены — нажмите «Разрешить JARVIS в брандмауэре Windows»")
+                except Exception:
+                    pass
             if data.get("ws_url"):
                 host = str(data.get("ws_url")).replace("wss://", "https://").replace("ws://", "http://")
                 try:
