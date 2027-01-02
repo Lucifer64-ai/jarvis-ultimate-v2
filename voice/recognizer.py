@@ -141,8 +141,21 @@ class VoiceRecognizer:
             candidates.extend(r / p for r in roots)
         def _valid(d):
             try:
-                # Неполные/битые каталоги (например, старый vosk-model-ru-0.42 без final.mdl) не подходят
-                return (d / "am" / "final.mdl").exists() and (d / "conf").is_dir()
+                # Проверяем обязательные части модели, чтобы не грузить недокачанный/битый каталог
+                if not (d / "am" / "final.mdl").is_file():
+                    return False
+                if not (d / "conf").is_dir():
+                    return False
+                try:
+                    if not any((d / "conf").glob("*.conf")):
+                        return False
+                except Exception:
+                    return False
+                graph = d / "graph"
+                has_graph = False
+                if graph.is_dir():
+                    has_graph = any(graph.glob("*.fst")) or any(graph.glob("*.txt"))
+                return bool(has_graph or (d / "ivector").is_dir() or (d / "graph").is_dir())
             except Exception:
                 return False
 

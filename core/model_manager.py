@@ -63,31 +63,83 @@ def preset_by_key(key: str) -> Optional[Dict]:
     return None
 
 
-def _download_to(url: str, dest: Path, progress_cb=None, cancel_event=None) -> Path:
+def _download_to(url: str, dest: Path, progress_cb=None, cancel_event=None,
+                 attempts: int = 6) -> Path:
+    """Скачать файл с докачкой (.part), повторами и проверкой размера."""
+    import time
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "JARVIS-Ultimate/2.1"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Загрузка отменена")
-            chunk = resp.read(1024 * 256)
-            if not chunk:
-                break
-            f.write(chunk)
-            done += len(chunk)
-            if progress_cb:
-                if total > 0:
-                    progress_cb(f"{done / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} МБ ({done * 100 // total}%)")
+    part = dest.with_suffix(dest.suffix + ".part")
+    last_err = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            existing = part.stat().st_size if part.exists() else 0
+            headers = {"User-Agent": "JARVIS-Ultimate/2.3"}
+            if existing > 0:
+                headers["Range"] = f"bytes={existing}-"
+            if progress_cb and attempt > 1:
+                try:
+                    progress_cb(f"Повтор загрузки {attempt}/{attempts} (докачка с {existing / 1048576:.1f} МБ)…")
+                except Exception:
+                    pass
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                status = getattr(resp, "status", None) or 200
+                if existing > 0 and status == 206:
+                    mode = "ab"
+                    total = 0
+                    cr = resp.headers.get("Content-Range") or ""
+                    if "/" in cr:
+                        try:
+                            total = int(cr.rsplit("/", 1)[1])
+                        except Exception:
+                            total = 0
+                    if not total:
+                        total = existing + int(resp.headers.get("Content-Length") or 0)
                 else:
-                    progress_cb(f"{done / (1024 * 1024):.1f} МБ")
-    if tmp.stat().st_size == 0:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError("Скачан пустой файл")
-    os.replace(tmp, dest)
-    return dest
+                    # Сервер не поддерживает Range или начинаем с нуля
+                    existing = 0
+                    mode = "wb"
+                    total = int(resp.headers.get("Content-Length") or 0)
+                done = existing
+                with open(part, mode) as f:
+                    while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise RuntimeError("Загрузка отменена")
+                        chunk = resp.read(1024 * 256)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if progress_cb:
+                            try:
+                                if total > 0:
+                                    progress_cb(
+                                        f"{done / 1048576:.1f} / {total / 1048576:.1f} МБ "
+                                        f"({min(100, done * 100 // total)}%)"
+                                    )
+                                else:
+                                    progress_cb(f"{done / 1048576:.1f} МБ")
+                            except Exception:
+                                pass
+            if total and done < total:
+                raise RuntimeError(f"Загрузка прервана: получено {done} из {total} байт")
+            if not part.exists() or part.stat().st_size == 0:
+                raise RuntimeError("Скачан пустой файл")
+            os.replace(part, dest)
+            return dest
+        except RuntimeError as e:
+            last_err = e
+            if "отменена" in str(e):
+                raise
+            if attempt >= attempts:
+                break
+            time.sleep(min(2 * attempt, 10))
+        except Exception as e:
+            last_err = e
+            if attempt >= attempts:
+                break
+            time.sleep(min(2 * attempt, 10))
+    raise RuntimeError(f"Не удалось скачать после {attempts} попыток: {last_err}")
 
 
 def download_model(key: str, progress_cb=None, cancel_event=None,
@@ -169,7 +221,7 @@ def verify_model_sha256(path: str) -> Dict:
 
 
 def download_vosk_large(progress_cb=None, cancel_event=None) -> Dict:
-    """Скачать и распаковать улучшенную офлайн-модель Vosk 0.42."""
+    """Скачать (с докачкой) и распаковать улучшенную офлайн-модель Vosk 0.42."""
     try:
         from core.paths import app_home
         vosk_root = app_home() / "models" / "vosk"
@@ -184,10 +236,22 @@ def download_vosk_large(progress_cb=None, cancel_event=None) -> Dict:
             "relative_path": "models/vosk/vosk-model-ru-0.42",
             "message": "Модель Vosk 0.42 уже установлена",
         }
+    zip_path = vosk_root / "vosk-model-ru-0.42.zip"
     tmp_dir = Path(tempfile.mkdtemp(prefix="jarvis_vosk_", dir=str(vosk_root)))
-    zip_path = tmp_dir / "vosk-model-ru-0.42.zip"
     try:
-        _download_to(VOSK_LARGE_URL, zip_path, progress_cb=progress_cb, cancel_event=cancel_event)
+        if zip_path.is_file() and zipfile.is_zipfile(zip_path):
+            if progress_cb:
+                progress_cb("Архив Vosk уже скачан, распаковываю…")
+        else:
+            if zip_path.exists():
+                try:
+                    zip_path.unlink()
+                except Exception:
+                    pass
+            _download_to(
+                VOSK_LARGE_URL, zip_path, progress_cb=progress_cb,
+                cancel_event=cancel_event, attempts=8,
+            )
         if progress_cb:
             progress_cb("Распаковка модели Vosk…")
         with zipfile.ZipFile(zip_path) as zf:
@@ -206,6 +270,10 @@ def download_vosk_large(progress_cb=None, cancel_event=None) -> Dict:
         if target_dir.exists():
             shutil.rmtree(target_dir, ignore_errors=True)
         shutil.move(str(found), str(target_dir))
+        try:
+            zip_path.unlink()
+        except Exception:
+            pass
         return {
             "status": "ok",
             "path": str(target_dir),
@@ -213,6 +281,12 @@ def download_vosk_large(progress_cb=None, cancel_event=None) -> Dict:
             "message": "Модель Vosk 0.42 установлена. Перезапустите JARVIS для применения.",
         }
     except Exception as e:
-        return {"status": "error", "message": f"Не удалось скачать модель Vosk: {e}"}
+        return {
+            "status": "error",
+            "message": (
+                f"Не удалось скачать/установить модель Vosk: {e}. "
+                "Частично скачанный архив сохранён — нажмите кнопку ещё раз, загрузка продолжится с места остановки."
+            ),
+        }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
