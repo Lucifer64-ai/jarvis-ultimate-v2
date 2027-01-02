@@ -30,6 +30,7 @@ class LLMRouter:
         # Режим работы: auto (=локально), local, llama_cpp, ollama, openai
         self.mode = "auto"
         self.current_provider = None
+        self._last_llama_error = ""
 
         # Сетевой статус (кешируется на 30 секунд)
         self._network_cached = None
@@ -145,12 +146,22 @@ class LLMRouter:
     def chat(self, message: str, context: str = "") -> Dict:
         """Отправка запроса: приоритет локальных LLM (без API ключей)."""
 
-        # Принудительный режим openai
+        # Принудительный режим openai (при ошибке/403 — резервно локальная модель)
         if self.mode == "openai":
             if not (self.openai and self._check_openai_key()):
+                local = self._try_llama(message, context) or self._try_ollama(message, context)
+                if local:
+                    return local
                 return {"status": "error", "message": "OpenAI недоступен: не задан API-ключ"}
             self.current_provider = "openai"
-            return self.openai.chat(message, context)
+            result = self.openai.chat(message, context)
+            if result.get("status") == "ok":
+                return result
+            self.logger.warning(f"OpenAI ошибка: {result.get('message')}; пробую локальную модель")
+            local = self._try_llama(message, context) or self._try_ollama(message, context)
+            if local:
+                return local
+            return result
 
         # Принудительный режим ollama
         if self.mode == "ollama":
@@ -162,7 +173,13 @@ class LLMRouter:
         # Принудительный режим llama.cpp
         if self.mode == "llama_cpp":
             if not (self.llama_cpp and self.llama_cpp.is_ready()):
-                return {"status": "error", "message": "llama.cpp модель не загружена (укажите model_path в конфиге)"}
+                detail = ""
+                try:
+                    if self.llama_cpp is not None and getattr(self.llama_cpp, "last_error", None):
+                        detail = f" Причина: {self.llama_cpp.last_error}"
+                except Exception:
+                    pass
+                return {"status": "error", "message": "llama.cpp модель не загружена (укажите model_path в конфиге)." + detail}
             self.current_provider = "llama_cpp"
             return self.llama_cpp.chat(message, context)
 
@@ -174,13 +191,14 @@ class LLMRouter:
             )
             if result:
                 return result
-            return {
-                "status": "error",
-                "message": (
-                    "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
-                    "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
-                ),
-            }
+            err = getattr(self, "_last_llama_error", "")
+            msg = (
+                "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
+                "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
+            )
+            if err:
+                msg += f" Детали: {err}"
+            return {"status": "error", "message": msg}
 
         # auto: локальные LLM первыми, OpenAI — только если пользователь задал ключ
         result = (
@@ -190,22 +208,27 @@ class LLMRouter:
         )
         if result:
             return result
-
-        return {
-            "status": "error",
-            "message": (
-                "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
-                "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
-            ),
-        }
+        err = getattr(self, "_last_llama_error", "")
+        msg = (
+            "Локальная модель не загружена. Запустите: python scripts/setup_models.py "
+            "(скачает GGUF-модель для офлайн-ИИ) или установите Ollama."
+        )
+        if err:
+            msg += f" Детали: {err}"
+        return {"status": "error", "message": msg}
 
     def _try_llama(self, message: str, context: str) -> Optional[Dict]:
         if not (self.llama_cpp and self.llama_cpp.is_ready()):
+            self._last_llama_error = ""
             if self.llama_cpp is not None:
                 try:
                     if not getattr(self.llama_cpp, "llama_installed", True):
+                        self._last_llama_error = "библиотека llama-cpp-python недоступна в сборке"
                         self.logger.warning("llama.cpp: библиотека llama-cpp-python недоступна в сборке")
                     else:
+                        self._last_llama_error = (
+                            f"GGUF модель не найдена ({getattr(self.llama_cpp, 'model_path', '')})"
+                        )
                         self.logger.warning(
                             "llama.cpp: GGUF модель не найдена (%s)",
                             getattr(self.llama_cpp, "model_path", ""),
@@ -216,9 +239,11 @@ class LLMRouter:
         self.current_provider = "llama_cpp"
         result = self.llama_cpp.chat(message, context)
         if result.get("status") == "ok":
+            self._last_llama_error = ""
             self.logger.info("LLM: используется llama.cpp (локально)")
             return result
-        self.logger.warning(f"llama.cpp ошибка: {result.get('message')}")
+        self._last_llama_error = str(result.get("message") or "ошибка llama.cpp")
+        self.logger.warning(f"llama.cpp ошибка: {self._last_llama_error}")
         return None
 
     def _try_ollama(self, message: str, context: str) -> Optional[Dict]:

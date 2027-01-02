@@ -216,6 +216,13 @@ class SettingsDialog(QDialog):
         self.ai_api_key.setPlaceholderText("Необязательно: используется для OpenAI API")
         af.addRow("API-ключ OpenAI:", self.ai_api_key)
 
+        self.openai_base_url = QLineEdit(
+            self._env_vals.get("OPENAI_BASE_URL", os.environ.get("OPENAI_BASE_URL", ""))
+        )
+        self.openai_base_url.setPlaceholderText("https://api.openai.com/v1 (Gemini: .../v1beta/openai/)")
+        self.key_fields["OPENAI_BASE_URL"] = (self.openai_base_url, False, "Base URL")
+        af.addRow("Base URL (Gemini/Groq/OpenRouter):", self.openai_base_url)
+
         self.ai_model = QLineEdit(str(
             self._cfg("ai.model", "") or self._env_vals.get("OPENAI_MODEL", "") or "gpt-4o-mini"
         ))

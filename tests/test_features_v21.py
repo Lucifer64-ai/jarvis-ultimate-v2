@@ -272,6 +272,53 @@ class DesktopScanCommandTests(unittest.TestCase):
         b.app_launcher.scan_desktop_apps.assert_called_once()
 
 
+class ModelSwitchAndPCControlTests(unittest.TestCase):
+    def test_model_switch_local_and_gemini(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.config = Mock()
+        b.config.get.side_effect = lambda k, d=None: "gpt-4" if k == "ai.model" else d
+        b.config.get_env.return_value = ""
+        b.llm_router = Mock()
+        models = [{
+            "key": "qwen2.5-7b", "title": "Qwen2.5 7B",
+            "file": "qwen2.5-7b-instruct-q4_k_m.gguf", "path": "/tmp/m.gguf",
+        }]
+        with patch.object(b, "_find_local_models", return_value=models), \
+                patch.object(b, "_switch_provider") as sw:
+            res = b._handle_model_switch_command("переключись на модель 7b", "переключись на модель 7b")
+            self.assertEqual(res["status"], "ok")
+            b.config.set.assert_any_call("ai.llama_cpp.model_path", "models/llm/qwen2.5-7b-instruct-q4_k_m.gguf")
+            sw.assert_called_with("local")
+            sw.reset_mock()
+            res2 = b._handle_model_switch_command("переключись на gemini", "переключись на gemini")
+            self.assertEqual(res2["status"], "ok")
+            b.config.set.assert_any_call("ai.model", "gemini-helium")
+            sw.assert_called_with("openai")
+
+    def test_pc_control_commands(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.desktop_control = Mock()
+        b.desktop_control.type_text.return_value = {"status": "ok", "message": "typed"}
+        b.desktop_control.press_key.return_value = {"status": "ok", "message": "pressed"}
+        b.desktop_control.shortcut.return_value = {"status": "ok", "message": "shortcut"}
+        b.app_launcher = Mock()
+        b.app_launcher.open_path.return_value = {"status": "ok", "message": "opened"}
+        r1 = b._handle_pc_control_commands("напечатай привет", "напечатай привет")
+        self.assertEqual(r1["status"], "ok")
+        b.desktop_control.type_text.assert_called_with("привет")
+        r2 = b._handle_pc_control_commands("нажми энтер", "нажми энтер")
+        self.assertEqual(r2["status"], "ok")
+        b.desktop_control.press_key.assert_called_with("enter")
+        r3 = b._handle_pc_control_commands("переключи окно", "переключи окно")
+        self.assertEqual(r3["status"], "ok")
+        b.desktop_control.shortcut.assert_called_with("alt_tab")
+        r4 = b._handle_pc_control_commands("открой папку C:\\Temp", "открой папку c:\\temp")
+        self.assertEqual(r4["status"], "ok")
+        b.app_launcher.open_path.assert_called_with("C:\\Temp")
+
+
 class ServerModeTests(unittest.TestCase):
     def test_server_manager_respects_config_and_disable_env(self):
         from core.server_manager import ServerManager

@@ -65,6 +65,56 @@ class DesktopControlModule:
         except Exception as error:
             return {"status": "error", "message": str(error)}
 
+    def type_text(self, text: str) -> Dict:
+        """Напечатать текст в активном окне (кириллица — через буфер обмена)."""
+        text = str(text or "")
+        if not text.strip():
+            return {"status": "error", "message": "Пустой текст для ввода"}
+        text = text[:4000]
+        try:
+            pg = self._pyautogui()
+            try:
+                text.encode("ascii")
+                pg.write(text, interval=0.02)
+            except UnicodeEncodeError:
+                import os
+                if os.name != "nt":
+                    return {"status": "error", "message": "Ввод кириллицы поддерживается только в Windows"}
+                import win32clipboard
+                import win32con
+                win32clipboard.OpenClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
+                finally:
+                    win32clipboard.CloseClipboard()
+                pg.hotkey("ctrl", "v")
+            return {"status": "ok", "message": f"Набрал текст: {text[:80]}"}
+        except Exception as e:
+            return {"status": "error", "message": f"Не удалось ввести текст: {e}"}
+
+    def press_key(self, key: str) -> Dict:
+        """Нажать одну разрешённую клавишу."""
+        key = str(key or "").strip().lower()
+        aliases = {
+            "энтер": "enter", "ввод": "enter", "таб": "tab", "пробел": "space",
+            "бэкспейс": "backspace", "удалить": "delete", "esc": "esc", "эскейп": "esc",
+            "вверх": "up", "вниз": "down", "влево": "left", "вправо": "right",
+        }
+        key = aliases.get(key, key)
+        allowed = {
+            "enter", "tab", "space", "backspace", "delete", "esc",
+            "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+            "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        }
+        if key not in allowed and len(key) != 1:
+            return {"status": "error", "message": f"Клавиша не разрешена: {key}"}
+        try:
+            self._pyautogui().press(key)
+            return {"status": "ok", "message": f"Нажал клавишу: {key}"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
     def shortcut(self, name: str) -> Dict:
         """Execute a supported non-destructive keyboard shortcut."""
         shortcuts = {
@@ -79,6 +129,9 @@ class DesktopControlModule:
             "alt_tab": ("alt", "tab"),
             "task_manager": ("ctrl", "shift", "esc"),
             "refresh": ("f5",),
+            "close_window": ("alt", "f4"),
+            "minimize_window": ("win", "down"),
+            "maximize_window": ("win", "up"),
             "f1": ("f1",), "f2": ("f2",), "f3": ("f3",),
             "f4": ("f4",), "f5": ("f5",), "f6": ("f6",),
             "f7": ("f7",), "f8": ("f8",), "f9": ("f9",),

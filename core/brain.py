@@ -1109,6 +1109,256 @@ class JarvisBrain:
                     return res
         return None
 
+    def _find_local_models(self):
+        try:
+            from core.model_manager import MODEL_PRESETS
+        except Exception:
+            MODEL_PRESETS = []
+        roots = []
+        try:
+            from core.paths import app_home, bundle_root
+            roots.append(app_home() / "models" / "llm")
+            b = bundle_root()
+            if b is not None:
+                roots.extend([b / "models" / "llm", b / "_internal" / "models" / "llm"])
+        except Exception:
+            pass
+        try:
+            import sys as _sys
+            if getattr(_sys, "frozen", False):
+                exe = Path(_sys.executable).resolve().parent
+                roots.extend([exe / "models" / "llm", exe / "_internal" / "models" / "llm"])
+        except Exception:
+            pass
+        roots.extend([Path.cwd() / "models" / "llm", Path("models/llm")])
+        by_file = {p["file"].lower(): p for p in MODEL_PRESETS}
+        found = {}
+        seen = set()
+        for root in roots:
+            try:
+                if not root.is_dir():
+                    continue
+                for f in sorted(root.glob("*.gguf")):
+                    key = str(f.resolve()).lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    preset = by_file.get(f.name.lower())
+                    if preset:
+                        found[f.name.lower()] = {
+                            "key": preset["key"],
+                            "title": preset["title"],
+                            "file": f.name,
+                            "path": str(f),
+                        }
+                    else:
+                        found[f.name.lower()] = {
+                            "key": f.stem,
+                            "title": f.stem,
+                            "file": f.name,
+                            "path": str(f),
+                        }
+            except Exception:
+                continue
+        return list(found.values())
+
+    def _switch_provider(self, provider: str):
+        try:
+            self.config.set("ai.provider", provider)
+            self.config.save()
+        except Exception:
+            pass
+        router = getattr(self, "llm_router", None)
+        if router is not None and hasattr(router, "set_mode"):
+            try:
+                router.set_mode(provider if provider in ("local", "openai", "ollama", "auto") else "local")
+            except Exception:
+                pass
+        try:
+            from core.settings_hooks import apply_runtime_settings
+            apply_runtime_settings(self)
+        except Exception:
+            pass
+
+    def _set_local_model(self, model_info: Dict) -> Dict:
+        try:
+            self.config.set("ai.llama_cpp.model_path", f"models/llm/{model_info['file']}")
+            self.config.save()
+        except Exception:
+            pass
+        self._switch_provider("local")
+        return {
+            "status": "ok",
+            "message": (
+                f"Переключаюсь на локальную модель {model_info['title']}. "
+                "Она загрузится при следующем запросе."
+            ),
+        }
+
+    def _handle_model_switch_command(self, text: str, text_lower: str):
+        triggers = (
+            "переключись", "переключи", "смени модель", "сменить модель",
+            "поменяй модель", "выбери модель", "смени провайдер",
+        )
+        if not any(t in text_lower for t in triggers):
+            return None
+        if any(w in text_lower for w in ("окно", "микрофон", "громкост", "песн", "трек", "язык")):
+            return None
+        models = self._find_local_models()
+        if any(w in text_lower for w in ("ollama", "оллам")):
+            self._switch_provider("ollama")
+            return {"status": "ok", "message": "Переключил ИИ на Ollama."}
+        if any(w in text_lower for w in (
+            "openai", "опен", "облак", "gemini", "гемини", "гмини", "джимини", "gpt",
+        )):
+            model_name = None
+            if any(w in text_lower for w in ("gemini", "гемини", "гмини", "джимини")):
+                model_name = "gemini-helium"
+            m = re.search(r"(gpt-[a-z0-9.\-]+|gemini-[a-z0-9.\-]+)", text_lower)
+            if m:
+                model_name = m.group(1)
+            if model_name:
+                try:
+                    self.config.set("ai.model", model_name)
+                    self.config.save()
+                except Exception:
+                    pass
+            self._switch_provider("openai")
+            try:
+                current_model = self.config.get("ai.model", model_name or "")
+            except Exception:
+                current_model = model_name or ""
+            msg = f"Переключил ИИ на OpenAI-совместимый API, модель: {current_model}."
+            try:
+                base = str(self.config.get_env("OPENAI_BASE_URL") or "")
+            except Exception:
+                base = ""
+            if not base and any(w in text_lower for w in ("gemini", "гемини", "гмини", "джимини")):
+                msg += (
+                    " Укажите Base URL Gemini в Настройках → ИИ-модуль: "
+                    "https://generativelanguage.googleapis.com/v1beta/openai/"
+                )
+            return {"status": "ok", "message": msg}
+        if "авто" in text_lower or "auto" in text_lower:
+            self._switch_provider("auto")
+            return {"status": "ok", "message": "Переключил ИИ в автоматический режим (локальная модель, затем OpenAI)."}
+        # Локальные пресеты по размеру/имени
+        wanted = None
+        for token, key in (
+            ("0.5b", "qwen2.5-0.5b"), ("0,5b", "qwen2.5-0.5b"), ("0.5 b", "qwen2.5-0.5b"),
+            ("1.5b", "qwen2.5-1.5b"), ("1,5b", "qwen2.5-1.5b"), ("1.5 b", "qwen2.5-1.5b"),
+            ("7b", "qwen2.5-7b"), ("7 b", "qwen2.5-7b"),
+            ("14b", "qwen2.5-14b"), ("14 b", "qwen2.5-14b"),
+            ("32b", "qwen2.5-32b"), ("32 b", "qwen2.5-32b"),
+        ):
+            if token in text_lower:
+                wanted = key
+                break
+        if wanted:
+            for m in models:
+                if m["key"] == wanted:
+                    return self._set_local_model(m)
+            return {
+                "status": "error",
+                "message": (
+                    f"Локальная модель {wanted} не найдена на диске. "
+                    "Скачайте её в Настройках → ИИ-модуль или скажите «переключись на локальную»."
+                ),
+            }
+        # Точное имя файла/пресета в фразе
+        for m in models:
+            stem = m["file"].lower().replace(".gguf", "")
+            if m["key"].lower() in text_lower or stem in text_lower:
+                return self._set_local_model(m)
+        if any(w in text_lower for w in ("другую модель", "следующую модель", "другой моделью", "с модели")):
+            if len(models) <= 1:
+                only = models[0]["title"] if models else "нет моделей"
+                return {
+                    "status": "error",
+                    "message": f"Доступна только одна локальная модель ({only}). Скачайте другие в Настройках → ИИ-модуль.",
+                }
+            try:
+                cur = Path(str(self.config.get("ai.llama_cpp.model_path", "") or "")).name.lower()
+            except Exception:
+                cur = ""
+            idx = next((i for i, m in enumerate(models) if m["file"].lower() == cur), -1)
+            return self._set_local_model(models[(idx + 1) % len(models)])
+        if any(w in text_lower for w in ("локальн", "local", "llama", "лама", "офлайн")):
+            self._switch_provider("local")
+            try:
+                cur = Path(str(self.config.get("ai.llama_cpp.model_path", "") or "")).name or "встроенная"
+            except Exception:
+                cur = "встроенная"
+            return {"status": "ok", "message": f"Переключил ИИ на локальную модель ({cur})."}
+        m = re.search(r"(?:модель|model)\s+([a-zA-Z0-9][a-zA-Z0-9._:/-]+)", text_lower)
+        if m:
+            name = m.group(1)
+            for mod in models:
+                if mod["file"].lower() == name.lower() or mod["key"].lower() == name.lower():
+                    return self._set_local_model(mod)
+            try:
+                self.config.set("ai.model", name)
+                self.config.save()
+            except Exception:
+                pass
+            self._switch_provider("openai")
+            return {"status": "ok", "message": f"Переключил модель OpenAI-совместимого API на {name}."}
+        return {
+            "status": "error",
+            "message": (
+                "Уточните переключение: «переключись на локальную», «на ollama», "
+                "«на openai», «на gemini», «на модель 1.5b/7b/14b» или «на другую модель»."
+            ),
+        }
+
+    def _handle_pc_control_commands(self, text: str, text_lower: str):
+        dc = getattr(self, "desktop_control", None)
+        app_launcher = getattr(self, "app_launcher", None)
+        m = re.match(r"^(?:джарвис[,\s]+)?напечатай\s+(.+)$", text.strip(), re.IGNORECASE)
+        if m and dc is not None and hasattr(dc, "type_text"):
+            return dc.type_text(m.group(1).strip())
+        m = re.match(r"^(?:джарвис[,\s]+)?нажми(?:\s+клавишу)?\s+(.+)$", text.strip(), re.IGNORECASE)
+        if m and dc is not None:
+            key = m.group(1).strip().lower()
+            key_aliases = {
+                "энтер": "enter", "ввод": "enter", "таб": "tab", "пробел": "space",
+                "бэкспейс": "backspace", "удали": "delete", "удалить": "delete",
+                "эскейп": "esc",
+            }
+            key = key_aliases.get(key, key)
+            combo_map = {
+                "альт таб": "alt_tab", "alt tab": "alt_tab",
+                "диспетчер задач": "task_manager", "копировать": "copy",
+                "вставить": "paste", "отменить": "undo", "выделить все": "select_all",
+                "закрыть окно": "close_window", "свернуть окно": "minimize_window",
+                "развернуть окно": "maximize_window",
+            }
+            if key in combo_map and hasattr(dc, "shortcut"):
+                return dc.shortcut(combo_map[key])
+            allowed_keys = {
+                "enter", "tab", "space", "backspace", "delete", "esc",
+                "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+                "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+            }
+            if key in allowed_keys or len(key) == 1:
+                if hasattr(dc, "press_key"):
+                    return dc.press_key(key)
+        if any(p in text_lower for p in ("переключи окно", "переключись на окно", "следующее окно")) and dc:
+            return dc.shortcut("alt_tab")
+        if text_lower.strip() in ("сверни окно", "свернуть окно") and dc:
+            return dc.shortcut("minimize_window")
+        if text_lower.strip() in ("разверни окно", "развернуть окно") and dc:
+            return dc.shortcut("maximize_window")
+        if text_lower.strip() in ("закрой окно", "закрыть окно") and dc:
+            return dc.shortcut("close_window")
+        m = re.match(
+            r"^(?:джарвис[,\s]+)?(?:открой|запусти)\s+(?:файл|папку|путь|ссылку|сайт)\s+(.+)$",
+            text.strip(), re.IGNORECASE,
+        )
+        if m and app_launcher is not None and hasattr(app_launcher, "open_path"):
+            return app_launcher.open_path(m.group(1).strip())
+        return None
+
     def _process_command_inner(self, text: str, text_lower: str) -> Dict:
         """Внутренняя обработка команды (без обновления статуса HUD)."""
         # Локальные команды управления JARVIS (закрытие, микрофон)
@@ -1127,6 +1377,14 @@ class JarvisBrain:
         if app_cmd is not None:
             return app_cmd
 
+        # Управление ПК и переключение модели/провайдера (до CommandProcessor/LLM)
+        pc_cmd = self._handle_pc_control_commands(text, text_lower)
+        if pc_cmd is not None:
+            return pc_cmd
+        model_cmd = self._handle_model_switch_command(text, text_lower)
+        if model_cmd is not None:
+            return model_cmd
+
         # Сначала пробуем CommandProcessor (с ML)
         if self.command_processor:
             result = self.command_processor.process(text)
@@ -1134,8 +1392,8 @@ class JarvisBrain:
                 return result
 
         # === Автообновление из репозитория ===
-        if any(w in text_lower for w in [
-            "обнови джарвис", "обнови себя", "проверь обновления", "обновление jarvis",
+        if text_lower.strip() in ("обновись", "обнови", "обновить") or any(w in text_lower for w in [
+            "обнови джарвис", "обнови себя", "обновись", "проверь обновления", "обновление jarvis",
             "обновить джарвис", "автообновление", "update jarvis", "проверить обновления",
         ]):
             try:

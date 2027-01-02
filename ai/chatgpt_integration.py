@@ -18,6 +18,7 @@ class ChatGPTIntegration:
 
         # API ключ (обновляется из .env/настроек через refresh_config)
         self.api_key = ""
+        self.base_url = ""
         self.client = None
 
         # Контекст разговора
@@ -60,19 +61,22 @@ class ChatGPTIntegration:
             return ""
         return key
 
-    def _create_client(self, api_key: str):
+    def _resolve_base_url(self) -> str:
+        base_url = ""
+        try:
+            base_url = str(self.brain.config.get_env("OPENAI_BASE_URL") or "").strip()
+        except Exception:
+            base_url = ""
+        if not base_url:
+            base_url = str(os.getenv("OPENAI_BASE_URL") or "").strip()
+        return base_url.rstrip("/")
+
+    def _create_client(self, api_key: str, base_url: str = ""):
         if not api_key:
             return None
         try:
             from openai import OpenAI
             kwargs = {"api_key": api_key}
-            base_url = ""
-            try:
-                base_url = str(self.brain.config.get_env("OPENAI_BASE_URL") or "").strip()
-            except Exception:
-                base_url = ""
-            if not base_url:
-                base_url = str(os.getenv("OPENAI_BASE_URL") or "").strip()
             if base_url:
                 kwargs["base_url"] = base_url
             return OpenAI(**kwargs)
@@ -84,9 +88,11 @@ class ChatGPTIntegration:
             return None
 
     def refresh_config(self) -> Dict:
-        """Подтянуть ключ, модель и промты из текущих настроек (ИИ + голосовой модуль)."""
+        """Подтянуть ключ, модель, Base URL и промты из текущих настроек."""
         key = self._resolve_api_key()
         key_changed = key != getattr(self, "api_key", "")
+        base_url = self._resolve_base_url()
+        base_changed = base_url != getattr(self, "base_url", "")
 
         try:
             cfg = self.brain.config
@@ -127,14 +133,16 @@ class ChatGPTIntegration:
             pass
 
         self.api_key = key
-        if key_changed or (key and self.client is None):
-            self.client = self._create_client(key)
+        self.base_url = base_url
+        if key_changed or base_changed or (key and self.client is None):
+            self.client = self._create_client(key, base_url)
         if not key:
             self.client = None
         return {
             "status": "ok",
             "configured": bool(self.api_key and self.client is not None),
             "model": self.model,
+            "base_url": self.base_url,
         }
 
     def chat(self, message: str, context: str = "") -> Dict:
@@ -217,9 +225,30 @@ class ChatGPTIntegration:
             except Exception:
                 pass
             self.logger.error(f"Ошибка ChatGPT: {e}")
+            text = str(e)
+            status_code = getattr(e, "status_code", None)
+            if status_code == 403 or "403" in text or "permission" in text.lower():
+                extra = ""
+                if "generativelanguage" in (self.base_url or "") or "gemini" in (self.model or "").lower():
+                    extra = (
+                        " Для Gemini это обычно неверный ключ/модель, отключённый Generative Language API "
+                        "или запрет региона (Gemini API не работает из РФ без VPN/прокси)."
+                    )
+                return {
+                    "status": "error",
+                    "message": (
+                        "Ошибка 403 (доступ запрещён)." + extra +
+                        " Можно переключиться на локальную модель: скажите «переключись на локальную»."
+                    ),
+                }
+            if status_code == 401 or "401" in text:
+                return {
+                    "status": "error",
+                    "message": "Ошибка 401: неверный API-ключ. Проверьте ключ в настройках ИИ-модуля.",
+                }
             return {
                 "status": "error",
-                "message": f"Ошибка обращения к ChatGPT: {str(e)}"
+                "message": f"Ошибка обращения к ChatGPT: {text}"
             }
 
     def clear_history(self) -> Dict:

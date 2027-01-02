@@ -662,6 +662,33 @@ class AppLauncher:
             self.logger.error(f"Ошибка запуска {target} ({app_path}): {e}")
             return {"status": "error", "message": f"Не удалось запустить {target}: {e}"}
 
+    def open_path(self, path_text: str) -> Dict:
+        """Открыть файл, папку, ярлык или URL по указанному пути."""
+        raw = str(path_text or "").strip().strip('"')
+        if not raw:
+            return {"status": "error", "message": "Укажите путь или ссылку"}
+        if raw.lower().startswith(("http://", "https://")):
+            try:
+                self._launch_resolved("url", raw)
+                return {"status": "ok", "message": f"Открываю ссылку: {raw}"}
+            except Exception as e:
+                return {"status": "error", "message": str(e)}
+        expanded = self._expand_path(raw)
+        try:
+            p = Path(expanded)
+            if p.exists():
+                if p.is_dir():
+                    self._launch_resolved("folder", str(p))
+                else:
+                    resolved = self._resolve_launch_target(str(p), "path")
+                    if resolved is None:
+                        resolved = ("shell_file", str(p))
+                    self._launch_resolved(*resolved)
+                return {"status": "ok", "message": f"Открываю: {p}"}
+        except Exception as e:
+            return {"status": "error", "message": f"Не удалось открыть: {e}"}
+        return self.launch(expanded)
+
     def add_app(self, name: str, path: str) -> Dict:
         """Добавить новое приложение."""
         name_lower = name.lower().strip()

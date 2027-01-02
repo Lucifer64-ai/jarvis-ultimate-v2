@@ -47,6 +47,7 @@ class LlamaCppIntegration:
         self.model_name = None
         self.last_tokens_per_sec = None
         self.last_load_seconds = None
+        self.last_error = None
 
         self.conversation_history: List[Dict] = []
         self.max_history = 20
@@ -216,6 +217,7 @@ class LlamaCppIntegration:
             self.last_load_seconds = round(time.monotonic() - t0, 2)
             self.model_name = Path(model_path).name
             self.is_available = True
+            self.last_error = None
             self.logger.info(f"llama.cpp модель загружена: {self.model_name}")
             try:
                 brain = getattr(self, "brain", None)
@@ -226,6 +228,7 @@ class LlamaCppIntegration:
                 pass
             return True
         except Exception as e:
+            self.last_error = str(e)
             self.logger.error(f"Ошибка загрузки модели: {e}")
             return False
 
@@ -475,13 +478,15 @@ class LlamaCppIntegration:
 
     def chat(self, message: str, context: str = "") -> Dict:
         if not self.is_ready():
+            detail = f" Причина: {self.last_error}" if getattr(self, "last_error", None) else ""
             return {
                 "status": "error",
                 "message": "Модель llama.cpp не загружена. Укажите model_path в конфиге "
-                           "или запустите: python scripts/setup_models.py",
+                           "или запустите: python scripts/setup_models.py." + detail,
             }
         if self.model is None and not self.ensure_loaded():
-            return {"status": "error", "message": "Не удалось загрузить локальную модель"}
+            detail = f" Причина: {self.last_error}" if getattr(self, "last_error", None) else ""
+            return {"status": "error", "message": "Не удалось загрузить локальную модель." + detail}
         try:
             self.conversation_history.append({"role": "user", "content": message})
             if len(self.conversation_history) > self.max_history:
@@ -499,6 +504,7 @@ class LlamaCppIntegration:
                 "source": "local",
             }
         except Exception as e:
+            self.last_error = str(e)
             self.logger.error(f"Ошибка llama.cpp: {e}")
             return {"status": "error", "message": str(e)}
 
