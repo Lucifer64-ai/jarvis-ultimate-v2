@@ -1079,6 +1079,17 @@ class JarvisBrain:
     def _handle_app_commands(self, text: str, text_lower: str):
         if not getattr(self, "app_launcher", None):
             return None
+        if any(p in text_lower for p in (
+            "просканируй рабочий стол", "сканируй рабочий стол",
+            "просканировать рабочий стол", "рабочий стол запомни",
+            "запомни все приложения", "запомни приложения",
+            "сохрани приложения", "сохрани ярлыки",
+        )):
+            if hasattr(self.app_launcher, "scan_desktop_apps"):
+                try:
+                    return self.app_launcher.scan_desktop_apps()
+                except Exception as e:
+                    return {"status": "error", "message": f"Ошибка сканирования рабочего стола: {e}"}
         if any(p in text_lower for p in ("список приложений", "какие приложения", "доступные приложения")):
             return self.app_launcher.list_apps()
         if "добавь приложение" in text_lower or "добавить приложение" in text_lower:

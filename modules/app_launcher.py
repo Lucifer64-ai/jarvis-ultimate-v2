@@ -472,6 +472,87 @@ class AppLauncher:
             "message": f"Найдено установленных приложений: {len(self.discovered)}. Скажите «запусти <название>».",
         }
 
+    def _desktop_dirs(self) -> List[Path]:
+        """Каталоги рабочего стола пользователя (включая OneDrive и общий рабочий стол)."""
+        dirs = []
+        try:
+            home = Path.home()
+            dirs.extend([home / "Desktop", home / "Рабочий стол"])
+        except Exception:
+            pass
+        for env_name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+            base = os.environ.get(env_name)
+            if base:
+                dirs.extend([Path(base) / "Desktop", Path(base) / "Рабочий стол"])
+        pub = os.environ.get("PUBLIC")
+        if pub:
+            dirs.append(Path(pub) / "Desktop")
+        out = []
+        seen = set()
+        for d in dirs:
+            try:
+                if d.is_dir():
+                    key = str(d.resolve()).lower()
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(d)
+            except Exception:
+                continue
+        return out
+
+    def scan_desktop_apps(self) -> Dict:
+        """Просканировать рабочий стол, запомнить ярлыки/приложения и сохранить в apps.json."""
+        found: Dict[str, str] = {}
+        exts = {".lnk", ".url", ".exe", ".bat", ".cmd"}
+        for d in self._desktop_dirs():
+            try:
+                for f in sorted(d.iterdir()):
+                    try:
+                        if not f.is_file() or f.suffix.lower() not in exts:
+                            continue
+                    except Exception:
+                        continue
+                    name = f.stem.strip().lower()
+                    if name and name not in found:
+                        found[name] = str(f)
+            except Exception:
+                continue
+        if not found:
+            return {
+                "status": "error",
+                "message": "На рабочем столе не найдено ярлыков или приложений для сохранения",
+            }
+        added = []
+        updated = []
+        for name, path in found.items():
+            if name in self.apps:
+                if self.apps[name] != path:
+                    self.apps[name] = path
+                    updated.append(name)
+            else:
+                self.apps[name] = path
+                added.append(name)
+        try:
+            self._save_apps()
+        except Exception as e:
+            try:
+                self.logger.warning(f"Не удалось сохранить apps.json: {e}")
+            except Exception:
+                pass
+        names = sorted(found.keys())
+        preview = ", ".join(names[:15]) + ("…" if len(names) > 15 else "")
+        return {
+            "status": "ok",
+            "message": (
+                f"Просканировал рабочий стол: найдено приложений — {len(found)} "
+                f"(добавлено {len(added)}, обновлено {len(updated)}).\nСохранено: {preview}"
+            ),
+            "count": len(found),
+            "added": added,
+            "updated": updated,
+            "apps": names,
+        }
+
     def close_app(self, name: str) -> Dict:
         """Закрыть запущенное приложение из списка (или браузер)."""
         cleaned = self._clean_app_name(name) or str(name or "").strip().lower()

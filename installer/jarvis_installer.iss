@@ -4,7 +4,7 @@
 ; Build: requires Inno Setup 6+ (https://jrsoftware.org/)
 
 #define MyAppName "JARVIS Ultimate"
-#define MyAppVersion "2.2.1"
+#define MyAppVersion "2.2.2"
 #define MyAppPublisher "JARVIS Team"
 #define MyAppURL "https://github.com/Lucifer64-ai/jarvis-ultimate"
 #define MyAppExeName "JARVIS"

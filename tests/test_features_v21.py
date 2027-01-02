@@ -213,6 +213,65 @@ class NamedTunnelConfigTests(unittest.TestCase):
             self.assertIsNone(TunnelManager._named_config())
 
 
+class DesktopScanCommandTests(unittest.TestCase):
+    def test_desktop_phrase_does_not_trigger_minimize_all(self):
+        from voice.command_processor import CommandProcessor
+
+        brain = SimpleNamespace(
+            logger=Mock(),
+            config=Mock(),
+            ml_engine=None,
+            execute_action=Mock(return_value={"status": "ok", "message": "minimized"}),
+        )
+        cp = CommandProcessor(brain)
+        res = cp.process("просканируй рабочий стол запомни все приложения")
+        self.assertEqual(res["status"], "unknown")
+        brain.execute_action.assert_not_called()
+
+        res2 = cp.process("покажи рабочий стол")
+        self.assertIn(res2["status"], ("ok", "error"))
+        brain.execute_action.assert_called_with("desktop.minimize_all")
+
+    def test_scan_desktop_saves_shortcuts_and_apps(self):
+        from core.brain import JarvisBrain
+        from modules.app_launcher import AppLauncher
+
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                desktop = Path(d) / "Desktop"
+                desktop.mkdir()
+                (desktop / "My App.lnk").write_text("lnk", encoding="utf-8")
+                (desktop / "Игра.url").write_text("url", encoding="utf-8")
+                (desktop / "tool.exe").write_text("exe", encoding="utf-8")
+                (desktop / "readme.txt").write_text("txt", encoding="utf-8")
+                b = JarvisBrain.__new__(JarvisBrain)
+                b.logger = Mock()
+                launcher = AppLauncher(b)
+                with patch.object(launcher, "_desktop_dirs", return_value=[desktop]):
+                    res = launcher.scan_desktop_apps()
+                self.assertEqual(res["status"], "ok")
+                self.assertEqual(res["count"], 3)
+                for name in ("my app", "игра", "tool"):
+                    self.assertIn(name, launcher.apps)
+                self.assertTrue((Path(d) / "data" / "apps.json").is_file())
+            finally:
+                os.chdir(old)
+
+    def test_brain_routes_scan_desktop_before_command_processor(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.app_launcher = Mock()
+        b.app_launcher.scan_desktop_apps.return_value = {"status": "ok", "message": "Готово"}
+        res = b._handle_app_commands(
+            "просканируй рабочий стол запомни все приложения",
+            "просканируй рабочий стол запомни все приложения",
+        )
+        self.assertEqual(res["status"], "ok")
+        b.app_launcher.scan_desktop_apps.assert_called_once()
+
+
 class ServerModeTests(unittest.TestCase):
     def test_server_manager_respects_config_and_disable_env(self):
         from core.server_manager import ServerManager
