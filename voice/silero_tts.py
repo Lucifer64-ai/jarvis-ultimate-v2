@@ -8,11 +8,19 @@ Silero TTS — нейросетевой оффлайн-синтез речи (р
 
 import os
 import re
+import shutil
 import sys
 import tempfile
 import wave
 from pathlib import Path
 from typing import Dict, Optional
+
+from voice.tts_utils import (
+    DEFAULT_GAP_MS,
+    concat_wav_files,
+    split_text_for_tts,
+    play_wav_blocking as _play_wav_blocking,
+)
 
 DEFAULT_MODEL = "models/tts/silero/v5_6_ru.pt"
 SPEAKERS = {
@@ -114,79 +122,97 @@ class SileroTTS:
             self.logger.error(f"Silero TTS ошибка загрузки модели: {e}")
             return False
 
+    def _synthesize_chunk_to_wav(self, clean: str, output_wav: str) -> None:
+        kwargs = dict(
+            text=clean,
+            speaker=self.speaker,
+            sample_rate=self.sample_rate,
+            put_accent=True,
+            put_yo=True,
+        )
+        if self._torch is not None:
+            with self._torch.no_grad():
+                audio = self._model.apply_tts(**kwargs)
+        else:
+            audio = self._model.apply_tts(**kwargs)
+        if hasattr(audio, "detach"):
+            arr = audio.detach().cpu().numpy()
+        elif hasattr(audio, "numpy"):
+            arr = audio.numpy()
+        else:
+            arr = audio
+        try:
+            import numpy as np
+            pcm = np.clip(arr * 32767.0, -32768.0, 32767.0).astype("<i2")
+        except Exception:
+            # запасной путь без numpy
+            import array as _array
+            pcm = _array.array("h", (int(max(-1.0, min(1.0, float(x))) * 32767) for x in arr))
+        with wave.open(output_wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(self.sample_rate)
+            w.writeframes(pcm.tobytes() if hasattr(pcm, "tobytes") else bytes(pcm))
+
     def synthesize_to_wav(self, text: str, output_wav: str) -> Dict:
         if not self.is_available():
             return {"status": "error", "message": "Silero TTS недоступен"}
         if not self._ensure_model():
             return {"status": "error", "message": self._load_error or "Модель не загружена"}
+        tmp_dir = None
         try:
             clean = self._normalize_text_for_tts(text)
-            if not clean:
+            chunks = split_text_for_tts(clean, max_chars=220)
+            if not chunks:
                 return {"status": "error", "message": "Пустой текст"}
-            audio = self._model.apply_tts(
-                text=clean,
-                speaker=self.speaker,
-                sample_rate=self.sample_rate,
-                put_accent=True,
-                put_yo=True,
+            if len(chunks) == 1:
+                self._synthesize_chunk_to_wav(chunks[0], output_wav)
+            else:
+                tmp_dir = tempfile.mkdtemp(prefix="jarvis_silero_chunks_")
+                wavs = []
+                for i, chunk in enumerate(chunks):
+                    part_path = str(Path(tmp_dir) / f"chunk_{i:02d}.wav")
+                    self._synthesize_chunk_to_wav(chunk, part_path)
+                    wavs.append(part_path)
+                concat_wav_files(wavs, output_wav, gap_ms=DEFAULT_GAP_MS)
+            self.logger.info(
+                "Silero TTS: фраза синтезирована (%d симв., фраз: %d)",
+                len(clean), len(chunks),
             )
-            arr = audio.detach().cpu().numpy() if hasattr(audio, "detach") else audio.numpy()
-            try:
-                import numpy as np
-                pcm = np.clip(arr * 32767.0, -32768.0, 32767.0).astype("<i2")
-            except Exception:
-                # запасной путь без numpy
-                import array as _array
-                pcm = _array.array("h", (int(max(-1.0, min(1.0, float(x))) * 32767) for x in arr))
-            with wave.open(output_wav, "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(self.sample_rate)
-                w.writeframes(pcm.tobytes() if hasattr(pcm, "tobytes") else bytes(pcm))
-            self.logger.info("Silero TTS: фраза синтезирована (%d симв.)", len(clean))
             return {"status": "ok", "wav_file": output_wav, "engine": "silero"}
         except Exception as e:
             self.logger.error(f"Silero TTS ошибка синтеза: {e}")
             return {"status": "error", "message": str(e)}
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _play_wav(self, wav_path: str) -> None:
         try:
-            if os.name == "nt":
-                try:
-                    import winsound
-                    winsound.PlaySound(wav_path, winsound.SND_FILENAME)
-                    return
-                except Exception:
-                    pass
-                import subprocess
-                subprocess.Popen(
-                    ["powershell", "-c",
-                     f"(New-Object Media.SoundPlayer '{wav_path}').PlaySync()"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            else:
-                import shutil
-                import subprocess
-                for player in ("paplay", "aplay", "afplay", "ffplay"):
-                    if shutil.which(player):
-                        if player == "ffplay":
-                            args = [player, "-nodisp", "-autoexit", "-loglevel", "quiet", wav_path]
-                        else:
-                            args = [player, wav_path]
-                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        return
+            _play_wav_blocking(wav_path)
         except Exception:
             pass
 
     def speak(self, text: str, output_wav: Optional[str] = None) -> Dict:
         if not self.is_available():
             return {"status": "error", "message": "Silero TTS недоступен"}
-        out_wav = output_wav or str(Path(tempfile.gettempdir()) / f"jarvis_silero_{os.getpid()}.wav")
-        res = self.synthesize_to_wav(text, out_wav)
-        if res.get("status") != "ok":
-            return res
-        self._play_wav(out_wav)
-        return {"status": "ok", "message": text, "wav_file": out_wav, "engine": "silero"}
+        own_tmp = output_wav is None
+        out_wav = output_wav
+        if own_tmp:
+            fd, out_wav = tempfile.mkstemp(prefix="jarvis_silero_", suffix=".wav")
+            os.close(fd)
+        try:
+            res = self.synthesize_to_wav(text, out_wav)
+            if res.get("status") != "ok":
+                return res
+            self._play_wav(out_wav)
+            return {"status": "ok", "message": text, "wav_file": out_wav, "engine": "silero"}
+        finally:
+            if own_tmp:
+                try:
+                    Path(out_wav).unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def create_silero_tts(brain, speaker: Optional[str] = None) -> SileroTTS:

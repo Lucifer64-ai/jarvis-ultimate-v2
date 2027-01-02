@@ -292,6 +292,7 @@ a = Analysis(
         'ui.devices_dialog',
         'ui.settings_dialog',
         'voice.silero_tts',
+        'voice.tts_utils',
         'torch.package',
         'torch.package.PackageImporter',
         'ui.jarvis_hologram',

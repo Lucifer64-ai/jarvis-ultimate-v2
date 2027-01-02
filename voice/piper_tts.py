@@ -15,6 +15,13 @@ import wave
 from pathlib import Path
 from typing import Dict, Optional
 
+from voice.tts_utils import (
+    DEFAULT_GAP_MS,
+    concat_wav_files,
+    split_text_for_tts,
+    play_wav_blocking as _play_wav_blocking,
+)
+
 
 # Голос по умолчанию — британский мужской (манера J.A.R.V.I.S.)
 DEFAULT_VOICE_NAME = "en_GB-alan-medium"
@@ -210,18 +217,25 @@ class PiperTTS:
     def is_available(self) -> bool:
         return self._available and self.enabled
 
+    def _synthesize_chunk_to_wav(self, text: str, out_wav: str) -> None:
+        if self._voice is not None:
+            self._synthesize_api(text, out_wav)
+        else:
+            self._synthesize_cli(text, out_wav)
+
     def speak(self, text: str, output_wav: Optional[str] = None) -> Dict:
         if not self.is_available():
             return {"status": "error", "message": "Piper TTS недоступен"}
+        own_tmp = output_wav is None
+        out_wav = output_wav
+        if own_tmp:
+            fd, out_wav = tempfile.mkstemp(prefix="jarvis_tts_", suffix=".wav")
+            os.close(fd)
         try:
             text = self._normalize_text_for_tts(text)
-            out_wav = output_wav or str(
-                Path(tempfile.gettempdir()) / f"jarvis_tts_{os.getpid()}.wav"
-            )
-            if self._voice is not None:
-                self._synthesize_api(text, out_wav)
-            else:
-                self._synthesize_cli(text, out_wav)
+            res = self.synthesize_to_wav(text, out_wav)
+            if res.get("status") != "ok":
+                return res
             self._apply_pitch(out_wav)
             self._play_wav(out_wav)
             return {"status": "ok", "message": text, "wav_file": out_wav, "engine": "piper"}
@@ -229,19 +243,39 @@ class PiperTTS:
             return {"status": "error", "message": "TTS таймаут"}
         except Exception as e:
             return {"status": "error", "message": str(e)}
+        finally:
+            if own_tmp:
+                try:
+                    Path(out_wav).unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     def synthesize_to_wav(self, text: str, output_wav: str) -> Dict:
-        """Только синтез в WAV без воспроизведения."""
+        """Только синтез в WAV без воспроизведения (длинный текст — по фразам)."""
         if not self.is_available():
             return {"status": "error", "message": "Piper TTS недоступен"}
+        tmp_dir = None
         try:
-            if self._voice is not None:
-                self._synthesize_api(text, output_wav)
+            text = self._normalize_text_for_tts(text)
+            chunks = split_text_for_tts(text, max_chars=220)
+            if not chunks:
+                return {"status": "error", "message": "Пустой текст"}
+            if len(chunks) == 1:
+                self._synthesize_chunk_to_wav(chunks[0], output_wav)
             else:
-                self._synthesize_cli(text, output_wav)
+                tmp_dir = tempfile.mkdtemp(prefix="jarvis_piper_chunks_")
+                wavs = []
+                for i, chunk in enumerate(chunks):
+                    part_path = str(Path(tmp_dir) / f"chunk_{i:02d}.wav")
+                    self._synthesize_chunk_to_wav(chunk, part_path)
+                    wavs.append(part_path)
+                concat_wav_files(wavs, output_wav, gap_ms=DEFAULT_GAP_MS)
             return {"status": "ok", "wav_file": output_wav}
         except Exception as e:
             return {"status": "error", "message": str(e)}
+        finally:
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _synthesize_api(self, text: str, out_wav: str):
         kwargs = {
@@ -311,27 +345,7 @@ class PiperTTS:
 
     def _play_wav(self, wav_path: str):
         try:
-            if os.name == "nt":
-                try:
-                    import winsound
-                    winsound.PlaySound(wav_path, winsound.SND_FILENAME)
-                    return
-                except Exception:
-                    pass
-                subprocess.Popen(
-                    ["powershell", "-c",
-                     f"(New-Object Media.SoundPlayer '{wav_path}').PlaySync()"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            else:
-                for player in ("paplay", "aplay", "afplay", "ffplay"):
-                    if shutil.which(player):
-                        if player == "ffplay":
-                            args = [player, "-nodisp", "-autoexit", "-loglevel", "quiet", wav_path]
-                        else:
-                            args = [player, wav_path]
-                        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        return
+            _play_wav_blocking(wav_path)
         except Exception:
             pass
 

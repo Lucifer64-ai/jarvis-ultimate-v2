@@ -38,6 +38,30 @@ class UpdaterIntegrityTests(unittest.TestCase):
             res3 = verify_model_sha256(str(root / "missing.gguf"))
             self.assertEqual(res3["status"], "missing")
 
+    def test_verify_model_creates_checksum_when_missing(self):
+        from core.model_manager import verify_model_sha256
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "home"
+            home.mkdir()
+            model = Path(d) / "somewhere" / "my-model.gguf"
+            model.parent.mkdir()
+            model.write_bytes(b"local-model-bytes")
+            old_home = os.environ.get("JARVIS_HOME")
+            os.environ["JARVIS_HOME"] = str(home)
+            try:
+                res = verify_model_sha256(str(model))
+            finally:
+                if old_home is None:
+                    os.environ.pop("JARVIS_HOME", None)
+                else:
+                    os.environ["JARVIS_HOME"] = old_home
+            self.assertEqual(res["status"], "ok")
+            self.assertIn("рассчитан и сохранён", res["message"])
+            sums = home / "models" / "llm" / "SHA256SUMS.txt"
+            self.assertTrue(sums.is_file())
+            self.assertIn("my-model.gguf", sums.read_text(encoding="utf-8"))
+
 
 class WeatherNewsFallbackTests(unittest.TestCase):
     def _brain_no_keys(self):
@@ -422,3 +446,81 @@ class AppDiscoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TtsChunkingTests(unittest.TestCase):
+    def test_split_text_preserves_words_and_limits_size(self):
+        from voice.tts_utils import split_text_for_tts
+
+        text = (
+            "Сэр, обновление с GitHub загружено и готово к установке. "
+            "Я перезапущу JARVIS автоматически через пару секунд, чтобы применить изменения. "
+            "После перезапуска все новые файлы и модули будут доступны без ручной настройки."
+        )
+        chunks = split_text_for_tts(text, max_chars=90)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c) <= 90 for c in chunks))
+        joined = " ".join(chunks)
+        for word in ("обновление", "перезапущу", "изменения", "настройки"):
+            self.assertIn(word, joined)
+        self.assertEqual(joined.split(), text.split())
+
+    def test_split_text_hard_splits_long_sentence_without_cutting_words(self):
+        from voice.tts_utils import split_text_for_tts
+
+        long = " ".join(["слово"] * 80) + "."
+        chunks = split_text_for_tts(long, max_chars=70)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(c == "слово" or c == "слово." or "слово" in c for c in chunks))
+        self.assertTrue(all(len(c) <= 70 for c in chunks))
+        self.assertEqual(" ".join(chunks).split(), long.split())
+
+    def test_concat_wav_inserts_gap(self):
+        import wave as _wave
+        from voice.tts_utils import concat_wav_files
+
+        with tempfile.TemporaryDirectory() as d:
+            p1 = Path(d) / "a.wav"
+            p2 = Path(d) / "b.wav"
+            out = Path(d) / "out.wav"
+            for p, data in ((p1, b"\x01\x00" * 100), (p2, b"\x02\x00" * 100)):
+                with _wave.open(str(p), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(1000)
+                    w.writeframes(data)
+            concat_wav_files([str(p1), str(p2)], str(out), gap_ms=100)
+            with _wave.open(str(out), "rb") as w:
+                self.assertEqual(w.getnframes(), 300)
+                self.assertEqual(w.getnframes(), 300)
+
+    def test_silero_synthesizes_chunks_and_waits_playback(self):
+        import numpy as np
+        from voice.silero_tts import SileroTTS
+
+        b = Mock()
+        b.logger = Mock()
+        b.config.get.return_value = {"silero": {"enabled": True, "speaker": "aidar", "sample_rate": 8000}, "piper": {}}
+        tts = SileroTTS.__new__(SileroTTS)
+        tts.brain = b
+        tts.logger = b.logger
+        tts.enabled = True
+        tts.speaker = "aidar"
+        tts.sample_rate = 8000
+        tts.model_path = "dummy.pt"
+        tts._available = True
+        tts._model = Mock()
+        tts._model.apply_tts.side_effect = lambda text, **kw: np.ones(80, dtype=np.float32) * 0.1
+        tts._torch = None
+        tts._load_error = None
+        calls = []
+        tts._model.apply_tts.side_effect = lambda text, **kw: (calls.append(text) or np.ones(80, dtype=np.float32) * 0.1)
+        tts._ensure_model = lambda: True
+        tts._play_wav = Mock()
+        text = "Первое предложение для проверки. " * 12
+        res = tts.speak(text)
+        self.assertEqual(res["status"], "ok")
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(all(" ".join(calls).split()))
+        tts._play_wav.assert_called_once()
+        self.assertFalse(Path(res["wav_file"]).exists())

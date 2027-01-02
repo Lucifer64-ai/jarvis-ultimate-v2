@@ -32,8 +32,9 @@ class VoiceSpeaker:
 
         self._init_engines(brain)
 
-        # Очередь фраз: синтез/воспроизведение не блокируют GUI и команды
-        self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=16)
+        # Очередь фраз: синтез/воспроизведение не блокируют GUI и команды.
+        # Без ограничения размера, чтобы важные фразы не терялись при серии ответов.
+        self._queue: "queue.Queue[Optional[str]]" = queue.Queue()
         self._busy = False
         self._worker = threading.Thread(target=self._speak_worker, daemon=True)
         self._worker.start()
@@ -297,8 +298,8 @@ class VoiceSpeaker:
             if not text or not str(text).strip():
                 return
             self._queue.put_nowait(str(text))
-        except queue.Full:
-            self.brain.logger.debug("Очередь озвучки переполнена — фраза пропущена")
+        except Exception as e:
+            self.brain.logger.debug(f"Не удалось поставить фразу в очередь озвучки: {e}")
 
     def _speak_now(self, text: str):
         if self._init_error or self.engine is None:

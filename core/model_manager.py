@@ -150,6 +150,12 @@ def download_model(key: str, progress_cb=None, cancel_event=None,
     dest = Path(dest_dir or _app_models_dir()) / preset["file"]
     try:
         _download_to(preset["url"], dest, progress_cb=progress_cb, cancel_event=cancel_event)
+        try:
+            if progress_cb:
+                progress_cb("Расчёт контрольной суммы SHA256…")
+            _update_checksum_file(dest)
+        except Exception:
+            pass
         return {
             "status": "ok",
             "path": str(dest),
@@ -169,54 +175,140 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _checksum_search_dirs() -> List[Path]:
+    dirs = []
+    try:
+        from core.paths import app_home, bundle_root
+        dirs.append(app_home() / "models" / "llm")
+        b = bundle_root()
+        if b is not None:
+            dirs.extend([b / "models" / "llm", b / "_internal" / "models" / "llm"])
+    except Exception:
+        pass
+    try:
+        import sys
+        if getattr(sys, "frozen", False):
+            exe = Path(sys.executable).resolve().parent
+            dirs.extend([exe / "models" / "llm", exe / "_internal" / "models" / "llm"])
+    except Exception:
+        pass
+    try:
+        dirs.extend([Path.cwd() / "models" / "llm", Path("models/llm")])
+    except Exception:
+        pass
+    out = []
+    seen = set()
+    for d in dirs:
+        try:
+            key = str(d.resolve()).lower()
+        except Exception:
+            key = str(d).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def _update_checksum_file(model_path: Path) -> str:
+    """Дописать/обновить SHA256 модели в SHA256SUMS.txt.
+
+    Пишем в пользовательский каталог app_home/models/llm (единый файл сумм для
+    всех моделей, включая скачанные в другое место). Если он недоступен —
+    используем папку модели.
+    """
+    digest = _sha256_file(model_path)
+    target_dir = None
+    try:
+        from core.paths import app_home
+        candidate = app_home() / "models" / "llm"
+        candidate.mkdir(parents=True, exist_ok=True)
+        target_dir = candidate
+    except Exception:
+        target_dir = None
+    if target_dir is None:
+        target_dir = model_path.parent
+    try:
+        target_dir.mkdir(parents=True, exist_ok=True)
+        sums = target_dir / "SHA256SUMS.txt"
+        lines = []
+        if sums.is_file():
+            for line in sums.read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and Path(parts[-1]).name.lower() == model_path.name.lower():
+                    continue
+                if line.strip():
+                    lines.append(line)
+        lines.append(f"{digest}  {model_path.name}")
+        sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    return digest
+
+
 def verify_model_sha256(path: str) -> Dict:
-    """Проверить наличие файла и сверить SHA256 с models/llm/SHA256SUMS.txt."""
+    """Проверить наличие файла и сверить SHA256 с SHA256SUMS.txt (поиск по всем каталогам моделей)."""
     p = Path(str(path or ""))
     if not p.is_file():
         return {"status": "missing", "message": f"Файл модели не найден: {path}"}
-    sums = None
-    for cand in (p.parent / "SHA256SUMS.txt", p.parent.parent / "llm" / "SHA256SUMS.txt"):
-        if cand.is_file():
-            sums = cand
-            break
-    if sums is None:
-        return {
-            "status": "no_checksum",
-            "path": str(p),
-            "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
-            "message": "Файл есть, но контрольная сумма SHA256SUMS.txt не найдена",
-        }
+    size_mb = round(p.stat().st_size / (1024 * 1024), 1)
+    sums_files = []
+    for d in [p.parent] + _checksum_search_dirs():
+        try:
+            c = d / "SHA256SUMS.txt"
+            if c.is_file() and c not in sums_files:
+                sums_files.append(c)
+        except Exception:
+            continue
     expected = ""
-    try:
-        for line in sums.read_text(encoding="utf-8", errors="replace").splitlines():
-            parts = line.strip().split()
-            if len(parts) >= 2 and Path(parts[-1]).name.lower() == p.name.lower():
-                expected = parts[0].lower()
-                break
-    except Exception:
-        pass
-    if not expected:
+    used_sums = None
+    for sums in sums_files:
+        try:
+            for line in sums.read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.strip().split()
+                if len(parts) >= 2 and Path(parts[-1]).name.lower() == p.name.lower():
+                    expected = parts[0].lower()
+                    used_sums = sums
+                    break
+        except Exception:
+            continue
+        if expected:
+            break
+    if expected:
+        actual = _sha256_file(p)
+        if actual.lower() == expected:
+            return {
+                "status": "ok",
+                "path": str(p),
+                "sha256": actual,
+                "size_mb": size_mb,
+                "checksum_file": str(used_sums),
+                "message": f"SHA256 подтверждён ({actual[:16]}…)\nСуммы: {used_sums}",
+            }
         return {
-            "status": "no_checksum",
-            "path": str(p),
-            "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
-            "message": "Для этой модели нет записи в SHA256SUMS.txt",
-        }
-    actual = _sha256_file(p)
-    if actual.lower() == expected:
-        return {
-            "status": "ok",
+            "status": "mismatch",
             "path": str(p),
             "sha256": actual,
-            "size_mb": round(p.stat().st_size / (1024 * 1024), 1),
-            "message": f"SHA256 подтверждён ({actual[:16]}…)",
+            "expected": expected,
+            "size_mb": size_mb,
+            "message": (
+                f"SHA256 НЕ совпадает! Ожидалось {expected[:16]}…, получено {actual[:16]}… "
+                f"(файл сумм: {used_sums})"
+            ),
         }
+    # Записи нет (например, модель скачана вручную/старой версией) — считаем SHA256 и сохраняем
+    try:
+        actual = _update_checksum_file(p)
+    except Exception:
+        actual = _sha256_file(p)
     return {
-        "status": "mismatch",
+        "status": "ok",
         "path": str(p),
         "sha256": actual,
-        "expected": expected,
-        "message": f"SHA256 НЕ совпадает! Ожидалось {expected[:16]}…, получено {actual[:16]}…",
+        "size_mb": size_mb,
+        "message": (
+            f"Файл модели есть ({size_mb} МБ). SHA256 рассчитан и сохранён для будущих проверок: "
+            f"{actual[:16]}…"
+        ),
     }
 
 
