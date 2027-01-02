@@ -38,6 +38,8 @@ RAW_BASE = "https://raw.githubusercontent.com/{repo}/{branch}/"
 UPDATE_EXTS = {
     ".py", ".pyw", ".json", ".txt", ".md", ".js", ".css", ".html", ".qml",
     ".xml", ".yml", ".yaml", ".ini", ".cfg", ".toml", ".svg", ".ico",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ttf", ".woff", ".woff2",
+    ".csv", ".tsv", ".bat", ".cmd", ".ps1", ".sh",
 }
 # Каталоги, которые не нужно тянуть (тесты/сборка/модели)
 SKIP_PREFIXES = (
@@ -110,21 +112,29 @@ def _fetch_bytes(url: str, timeout: int = 20) -> Optional[bytes]:
 
 
 def _remote_tree() -> Optional[Dict[str, str]]:
-    """Вернуть {path: blob_sha} для ветки main (или None при ошибке сети)."""
-    # 1) ветка -> commit sha
-    ref = _fetch_json(f"{API_BASE}/repos/{REPO}/git/ref/heads/{BRANCH}")
+    """Вернуть {path: blob_sha} для ветки main (или None при ошибке сети).
+
+    Использует 2 API-запроса (commits/{branch} + trees), чтобы уложиться в лимит
+    GitHub API при частой фоновой проверке обновлений.
+    """
     commit_sha = None
-    if ref and isinstance(ref.get("object"), dict):
-        commit_sha = ref["object"].get("sha")
+    tree_sha = None
+    info = _fetch_json(f"{API_BASE}/repos/{REPO}/commits/{BRANCH}")
+    if info and isinstance(info, dict):
+        commit_sha = info.get("sha")
+        try:
+            tree_sha = info["commit"]["tree"]["sha"]
+        except Exception:
+            tree_sha = None
     if not commit_sha:
-        info = _fetch_json(f"{API_BASE}/repos/{REPO}/branches/{BRANCH}")
-        if info and isinstance(info.get("commit"), dict):
-            commit_sha = info["commit"].get("sha")
-    if not commit_sha:
-        # fallback: тарболл
-        return None
-    commit = _fetch_json(f"{API_BASE}/repos/{REPO}/git/commits/{commit_sha}")
-    tree_sha = (commit or {}).get("tree", {}).get("sha")
+        # fallback: старый способ (ref -> commit)
+        ref = _fetch_json(f"{API_BASE}/repos/{REPO}/git/ref/heads/{BRANCH}")
+        if ref and isinstance(ref.get("object"), dict):
+            commit_sha = ref["object"].get("sha")
+        if not commit_sha:
+            return None
+        commit = _fetch_json(f"{API_BASE}/repos/{REPO}/git/commits/{commit_sha}")
+        tree_sha = (commit or {}).get("tree", {}).get("sha")
     if not tree_sha:
         return None
     tree = _fetch_json(f"{API_BASE}/repos/{REPO}/git/trees/{tree_sha}?recursive=1")
@@ -341,6 +351,62 @@ def apply_update(verbose: bool = True, max_files: int = 200,
     return result
 
 
+def _merge_builtin_package_into_overlay(ov: Path):
+    """Дополнить пакеты overlay недостающими файлами из встроенной сборки.
+
+    Иначе пустой __init__.py в overlay/core перекрывает весь встроенный пакет
+    core и ломает импорт неизменённых модулей.
+    """
+    roots = []
+    try:
+        if getattr(sys, "frozen", False):
+            if getattr(sys, "_MEIPASS", None):
+                roots.append(Path(sys._MEIPASS))
+            exe_dir = Path(sys.executable).resolve().parent
+            roots.extend([exe_dir, exe_dir / "_internal"])
+    except Exception:
+        pass
+    try:
+        roots.append(Path(__file__).resolve().parent.parent)
+    except Exception:
+        pass
+    copy_exts = {".py", ".pyw", ".json", ".txt", ".md", ".css", ".js", ".html"}
+    try:
+        top_dirs = [p for p in ov.iterdir() if p.is_dir()]
+    except Exception:
+        top_dirs = []
+    for pkg_dir in top_dirs:
+        name = pkg_dir.name
+        for root in roots:
+            src = root / name
+            try:
+                if src.is_dir() and any(src.glob("*.py")):
+                    for f in src.rglob("*"):
+                        try:
+                            if not f.is_file() or f.suffix.lower() not in copy_exts:
+                                continue
+                            rel = f.relative_to(src)
+                            dst = pkg_dir / rel
+                            if not dst.exists():
+                                dst.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copy2(f, dst)
+                        except Exception:
+                            continue
+                    break
+            except Exception:
+                continue
+        try:
+            dirs = [pkg_dir] + [d for d in pkg_dir.rglob("*") if d.is_dir()]
+            for d in dirs:
+                try:
+                    if any(d.glob("*.py")) and not (d / "__init__.py").exists():
+                        (d / "__init__.py").write_text("", encoding="utf-8")
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+
 def install_overlay_path() -> Optional[Path]:
     """Добавить overlay в начало sys.path, чтобы обновлённые модули подхватились.
 
@@ -351,34 +417,22 @@ def install_overlay_path() -> Optional[Path]:
     try:
         if not ov.is_dir():
             return None
-        # Overlay от предыдущей установки/сборки может перекрывать новый
-        # встроенный код старыми файлами (например, старый rag_system.py).
-        # После установки нового exe сбрасываем overlay и манифест.
         manifest = _local_manifest()
         if manifest.get("exe_sig") != _exe_signature():
             reset_overlay()
             return None
         if any(ov.iterdir()):
+            _merge_builtin_package_into_overlay(ov)
             ov_str = str(ov)
             if ov_str not in sys.path:
                 sys.path.insert(0, ov_str)
-            # Если overlay содержит пакет без __init__.py (например, сняли только
-            # один изменённый модуль), Python выберет regular-пакет из сборки
-            # и не увидит overlay. Поэтому для каждой папки overlay-пакета,
-            # которой нет __init__.py, создаём пустой, чтобы пакет был найден.
+            # сброс пакетов, которые уже могли импортироваться из встроенной сборки
             for pkg_dir in ov.iterdir():
-                if pkg_dir.is_dir():
-                    init = pkg_dir / "__init__.py"
-                    if not init.exists():
-                        # уберём из sys.modules пакет, чтобы при импорте взялся overlay
-                        mod_name = pkg_dir.name
-                        if mod_name in sys.modules:
-                            del sys.modules[mod_name]
-                        try:
-                            init.write_text("", encoding="utf-8")
-                        except Exception:
-                            pass
-            # сбросить кеши импорта, чтобы новые файлы были видны
+                try:
+                    if pkg_dir.is_dir() and pkg_dir.name in sys.modules:
+                        del sys.modules[pkg_dir.name]
+                except Exception:
+                    pass
             try:
                 import importlib
                 importlib.invalidate_caches()
@@ -400,20 +454,24 @@ def reset_overlay() -> bool:
         return False
 
 
-def start_background_check(interval_sec: int = 6 * 3600) -> Optional[threading.Thread]:
-    """Запустить фоновую проверку/применение обновлений (один раз при старте + таймер)."""
+def start_background_check(interval_sec: int = 300, on_updated=None) -> Optional[threading.Thread]:
+    """Фоновая проверка/загрузка обновлений из GitHub (старт + каждые interval_sec)."""
     if not _enabled():
         return None
 
     def _loop():
-        # первая проверка через небольшую задержку, чтобы не тормозить старт
-        time.sleep(15)
+        time.sleep(10)
         while True:
             try:
-                apply_update(verbose=False)
+                res = apply_update(verbose=False)
+                if res.get("status") == "updated" and callable(on_updated):
+                    try:
+                        on_updated(res)
+                    except Exception:
+                        pass
             except Exception:
                 pass
-            time.sleep(interval_sec)
+            time.sleep(max(60, int(interval_sec or 300)))
 
     try:
         t = threading.Thread(target=_loop, name="jarvis-updater", daemon=True)

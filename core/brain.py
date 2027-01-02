@@ -1011,8 +1011,36 @@ class JarvisBrain:
             }
         return None
 
+    def _schedule_restart(self, delay: float = 1.5):
+        def _do():
+            import time as _t
+            _t.sleep(max(0.2, float(delay)))
+            try:
+                from core.restart import restart_self
+                restart_self(delay=2.5)
+            except Exception:
+                pass
+            try:
+                handler = getattr(self, "_quit_handler", None)
+                if callable(handler):
+                    handler()
+                else:
+                    self.running = False
+            except Exception:
+                pass
+        import threading as _th
+        _th.Thread(target=_do, daemon=True, name="jarvis-restart").start()
+
     def _handle_control_commands(self, text_lower: str):
         """Локальные команды управления самим JARVIS (без LLM)."""
+        restart_phrases = (
+            "перезапустись", "перезапусти джарвис", "перезапусти jarvis",
+            "перезагрузи джарвис", "перезагрузи jarvis",
+        )
+        if text_lower.strip() in restart_phrases:
+            self._notify_ui_status("Перезапускаю JARVIS…")
+            self._schedule_restart(delay=1.0)
+            return {"status": "ok", "message": "Перезапускаю JARVIS, Сэр."}
         quit_phrases = (
             "закройся", "закрыйся", "закрой джарвис", "закрой jarvis",
             "выключись", "выход jarvis", "выход джарвис",
@@ -1194,6 +1222,92 @@ class JarvisBrain:
                 "Она загрузится при следующем запросе."
             ),
         }
+
+    def _handle_software_commands(self, text: str, text_lower: str):
+        """Автономные действия: покупки (только открытие магазина), установка ПО, загрузка, поиск."""
+        sm = getattr(self, "software_manager", None)
+        if sm is None:
+            try:
+                from core.software_manager import SoftwareManager
+                sm = SoftwareManager(self)
+                self.software_manager = sm
+            except Exception:
+                sm = None
+        app_launcher = getattr(self, "app_launcher", None)
+        if any(w in text_lower for w in ("купи ", "купить ", "оплати", "оформи заказ", "приобрести ")):
+            game = ""
+            m = re.search(
+                r"(?:купи|купить|приобрести|оплати)\s+(?:игру|игра|подписку|программу|товар)?\s*(.*)",
+                text.strip(), re.IGNORECASE,
+            )
+            if m:
+                game = m.group(1).strip(" ,.!?")
+            steam_ctx = any(w in text_lower for w in ("steam", "стим", "игр"))
+            if steam_ctx and app_launcher is not None:
+                try:
+                    app_launcher.launch("steam")
+                except Exception:
+                    pass
+            if game and app_launcher is not None and hasattr(app_launcher, "open_path"):
+                from urllib.parse import quote
+                if steam_ctx:
+                    url = "https://store.steampowered.com/search/?term=" + quote(game)
+                else:
+                    url = "https://www.google.com/search?q=" + quote("купить " + game)
+                try:
+                    app_launcher.open_path(url)
+                except Exception:
+                    pass
+            return {
+                "status": "ok",
+                "message": (
+                    "Не могу самостоятельно оплачивать покупки: у меня нет доступа к вашим платёжным данным, "
+                    "а подтверждение оплаты должно быть за вами. "
+                    + (f"Открыл страницу «{game}» — завершите покупку вручную." if game else "Открыл магазин/поиск.")
+                ),
+            }
+        m = re.match(
+            r"^(?:джарвис[,\s]+)?(?:скачай|загрузи|установи|поставь|инсталлируй)\s+(.+)$",
+            text.strip(), re.IGNORECASE,
+        )
+        if m:
+            rest = m.group(1).strip(" .!?")
+            rest = re.sub(r"^(?:и\s+)?(?:установи|поставь)\s+", "", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"^(?:программу|приложение|установщик|файл|игру)\s+", "", rest, flags=re.IGNORECASE)
+            rest = rest.strip(" .!?\"'")
+            if not rest:
+                return {"status": "error", "message": "Что именно скачать или установить?"}
+            low = rest.lower()
+            m_url = re.search(r"(https?://\S+)", rest)
+            if low.startswith(("http://", "https://")) or m_url:
+                url = m_url.group(1) if m_url else rest
+                if sm is None:
+                    return {"status": "error", "message": "Менеджер загрузок недоступен"}
+                return sm.download_url_async(url)
+            if low in ("обновление", "обновления", "джарвис", "jarvis") or "обнов" in low:
+                return None
+            if sm is None:
+                return {"status": "error", "message": "Менеджер программ недоступен"}
+            return sm.install_async(rest)
+        if any(p in text_lower for p in (
+            "найди в интернете", "найди в гугле", "загугли", "поищи в интернете", "поиск в интернете",
+        )):
+            from urllib.parse import quote
+            q = re.sub(
+                r"^(?:джарвис[,\s]+)?(?:найди в интернете|найди в гугле|загугли|поищи в интернете|поиск в интернете)\s*",
+                "", text.strip(), flags=re.IGNORECASE,
+            ).strip()
+            if not q:
+                return {"status": "error", "message": "Что найти в интернете?"}
+            url = "https://www.google.com/search?q=" + quote(q)
+            if app_launcher is not None and hasattr(app_launcher, "open_path"):
+                try:
+                    app_launcher.open_path(url)
+                    return {"status": "ok", "message": f"Открыл поиск в интернете: {q}"}
+                except Exception:
+                    pass
+            return {"status": "error", "message": "Не удалось открыть браузер"}
+        return None
 
     def _handle_model_switch_command(self, text: str, text_lower: str):
         triggers = (
@@ -1377,6 +1491,11 @@ class JarvisBrain:
         if app_cmd is not None:
             return app_cmd
 
+        # Автономные действия (установка/загрузка/поиск/покупки) — до CommandProcessor/LLM
+        sw_cmd = self._handle_software_commands(text, text_lower)
+        if sw_cmd is not None:
+            return sw_cmd
+
         # Управление ПК и переключение модели/провайдера (до CommandProcessor/LLM)
         pc_cmd = self._handle_pc_control_commands(text, text_lower)
         if pc_cmd is not None:
@@ -1400,8 +1519,21 @@ class JarvisBrain:
                 from core import updater as _upd
                 res = _upd.apply_update(verbose=True)
                 if res.get("status") == "updated":
+                    n = len(res.get("downloaded", []))
+                    auto = True
+                    try:
+                        auto = bool(self.config.get("updater.auto_restart", True))
+                    except Exception:
+                        pass
+                    if auto:
+                        self._notify_ui_status(
+                            f"Обновление с GitHub загружено ({n} файл(ов)). Перезапускаю JARVIS…"
+                        )
+                        self._schedule_restart(delay=1.5)
+                        return {"status": "ok",
+                                "message": f"Обновление установлено ({n} файл(ов)), перезапускаю JARVIS…"}
                     return {"status": "ok",
-                            "message": f"Обновление скачано ({len(res.get('downloaded', []))} файлов). "
+                            "message": f"Обновление скачано ({n} файлов). "
                                        "Перезапустите JARVIS, чтобы применить."}
                 if res.get("status") == "up-to-date":
                     return {"status": "ok", "message": "Обновлений нет — у вас последняя версия."}

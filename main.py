@@ -313,6 +313,13 @@ def enable_windows_autostart():
 def main():
     """Главная функция запуска JARVIS."""
     _log_stage("main() entered")
+    try:
+        _rdelay = float(os.environ.get("JARVIS_RESTART_DELAY", "0") or 0)
+        if _rdelay > 0:
+            time.sleep(min(_rdelay, 15.0))
+            os.environ.pop("JARVIS_RESTART_DELAY", None)
+    except Exception:
+        pass
     if not _acquire_single_instance():
         _log_stage("second instance detected — exiting")
         try:
@@ -370,10 +377,51 @@ def main():
         except Exception as _e:
             _log_stage(f"llm smoke: error {_e!r}")
 
-    # Автообновление из GitHub (фоновая проверка)
+    # Автообновление из GitHub: проверка/докачка новых файлов + авто-перезапуск
     try:
         if start_background_check:
-            start_background_check()
+            def _on_update_applied(res):
+                _log_stage(
+                    f"github auto-update downloaded: {len(res.get('downloaded', []))} files, "
+                    f"failed: {len(res.get('failed', []))}"
+                )
+                try:
+                    brain._notify_ui_status(
+                        f"Загружено обновление с GitHub ({len(res.get('downloaded', []))} файл(ов)). "
+                        "Перезапускаю JARVIS…"
+                    )
+                except Exception:
+                    pass
+                try:
+                    auto_restart = bool(brain.config.get("updater.auto_restart", True))
+                except Exception:
+                    auto_restart = True
+                if not auto_restart:
+                    return
+
+                def _restart_later():
+                    time.sleep(2.0)
+                    try:
+                        from core.restart import restart_self
+                        restart_self(delay=2.5)
+                    except Exception:
+                        pass
+                    try:
+                        handler = getattr(brain, "_quit_handler", None)
+                        if callable(handler):
+                            handler()
+                        else:
+                            brain.running = False
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_restart_later, daemon=True, name="jarvis-auto-restart").start()
+
+            try:
+                _interval = int(brain.config.get("updater.check_interval_sec", 300) or 300)
+            except Exception:
+                _interval = 300
+            start_background_check(interval_sec=_interval, on_updated=_on_update_applied)
     except Exception:
         pass
 

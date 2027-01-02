@@ -272,6 +272,48 @@ class DesktopScanCommandTests(unittest.TestCase):
         b.app_launcher.scan_desktop_apps.assert_called_once()
 
 
+class SoftwareAutonomyTests(unittest.TestCase):
+    def test_parse_winget_search_id(self):
+        from core.software_manager import SoftwareManager
+
+        out = """
+Name        Id                        Version Source
+-----------------------------------------------
+7-Zip       7zip.7zip                 24.09   winget
+Steam       Valve.Steam               1.0     winget
+"""
+        self.assertEqual(SoftwareManager._parse_search_id(out, "steam"), "Valve.Steam")
+
+    def test_software_commands_purchase_install_download(self):
+        b = JarvisBrain.__new__(JarvisBrain)
+        b.logger = Mock()
+        b.app_launcher = Mock()
+        b.software_manager = Mock()
+        b.software_manager.install_async.return_value = {"status": "ok", "message": "installing"}
+        b.software_manager.download_url_async.return_value = {"status": "ok", "message": "downloading"}
+
+        res_buy = b._handle_software_commands("запусти Steam купи игру портал 2",
+                                              "запусти steam купи игру портал 2")
+        self.assertEqual(res_buy["status"], "ok")
+        self.assertIn("Не могу самостоятельно оплачивать", res_buy["message"])
+        b.app_launcher.launch.assert_called_with("steam")
+        self.assertTrue(any("store.steampowered.com/search" in str(c) for c in b.app_launcher.open_path.call_args_list))
+
+        res_inst = b._handle_software_commands("установи 7zip", "установи 7zip")
+        self.assertEqual(res_inst["status"], "ok")
+        b.software_manager.install_async.assert_called_once_with("7zip")
+
+        res_dl = b._handle_software_commands("скачай https://example.com/app.exe",
+                                             "скачай https://example.com/app.exe")
+        self.assertEqual(res_dl["status"], "ok")
+        b.software_manager.download_url_async.assert_called_once_with("https://example.com/app.exe")
+
+        res_search = b._handle_software_commands("найди в интернете погода Москва",
+                                                 "найди в интернете погода москва")
+        self.assertEqual(res_search["status"], "ok")
+        self.assertTrue(any("google.com/search" in str(c) for c in b.app_launcher.open_path.call_args_list))
+
+
 class ModelSwitchAndPCControlTests(unittest.TestCase):
     def test_model_switch_local_and_gemini(self):
         b = JarvisBrain.__new__(JarvisBrain)

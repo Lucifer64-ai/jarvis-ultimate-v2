@@ -457,6 +457,10 @@ class SettingsDialog(QDialog):
             self.autostart.setEnabled(False)
         sf.addWidget(self.autostart)
 
+        self.auto_restart = QCheckBox("Автоматически перезапускаться после обновления с GitHub")
+        self.auto_restart.setChecked(bool(self._cfg("updater.auto_restart", True)))
+        sf.addWidget(self.auto_restart)
+
         row_sys = QHBoxLayout()
         self.logs_btn = QPushButton("📂 Открыть папку логов")
         self.logs_btn.clicked.connect(self._open_logs)
@@ -1206,6 +1210,7 @@ class SettingsDialog(QDialog):
             cfg.set("mobile.server_mode", bool(self.server_mode.isChecked()))
             cfg.set("mobile.auto_tunnel", bool(self.auto_tunnel.isChecked()))
             cfg.set("mobile.require_approval", bool(self.require_approval.isChecked()))
+            cfg.set("updater.auto_restart", bool(self.auto_restart.isChecked()))
             cfg.save()
 
             env_error = None

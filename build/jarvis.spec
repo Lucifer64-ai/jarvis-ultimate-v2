@@ -214,6 +214,8 @@ a = Analysis(
         'core.diagnostics',
         'core.firewall',
         'core.server_manager',
+        'core.software_manager',
+        'core.restart',
         'ui.global_hotkey',
         'core.websocket_server',
         'core.task_store',

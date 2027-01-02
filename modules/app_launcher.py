@@ -667,6 +667,8 @@ class AppLauncher:
         raw = str(path_text or "").strip().strip('"')
         if not raw:
             return {"status": "error", "message": "Укажите путь или ссылку"}
+        if re.match(r"^[a-z0-9][a-z0-9.\-]+\.[a-z]{2,}(?:[/:?#].*)?$", raw.lower(), re.IGNORECASE):
+            raw = "https://" + raw
         if raw.lower().startswith(("http://", "https://")):
             try:
                 self._launch_resolved("url", raw)
