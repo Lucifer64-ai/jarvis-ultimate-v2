@@ -3,8 +3,39 @@ Weather Module - Получение текущей погоды и прогно�
 OpenWeather (если задан ключ) или бесплатный Open-Meteo без API-ключа.
 """
 
+import re
+from urllib.parse import quote
+
 import requests
 from typing import Dict, Optional
+
+
+WTTR_DESCRIPTIONS_RU = {
+    "sunny": "ясно", "clear": "ясно", "partly cloudy": "переменная облачность",
+    "cloudy": "облачно", "overcast": "пасмурно", "mist": "дымка", "fog": "туман",
+    "freezing fog": "ледяной туман", "light drizzle": "слабая морось", "drizzle": "морось",
+    "light rain": "небольшой дождь", "moderate rain": "дождь", "heavy rain": "сильный дождь",
+    "light freezing rain": "ледяной дождь", "light sleet": "небольшой мокрый снег",
+    "moderate or heavy sleet": "мокрый снег", "sleet": "мокрый снег",
+    "light snow": "небольшой снег", "moderate snow": "снег", "heavy snow": "сильный снег",
+    "blowing snow": "метель", "blizzard": "метель", "ice pellets": "ледяная крупа",
+    "patchy rain possible": "местами дождь", "patchy snow possible": "местами снег",
+    "patchy sleet possible": "местами мокрый снег",
+    "thundery outbreaks possible": "возможны грозы",
+}
+
+
+def _ru_wttr_desc(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "облачно"
+    low = text.lower()
+    if low in WTTR_DESCRIPTIONS_RU:
+        return WTTR_DESCRIPTIONS_RU[low]
+    for en, ru in WTTR_DESCRIPTIONS_RU.items():
+        if en in low:
+            return ru
+    return text
 
 
 WMO_DESCRIPTIONS = {
@@ -64,7 +95,7 @@ class WeatherModule:
         resp = requests.get(
             self.GEO_URL,
             params={"name": city, "count": 1, "language": "ru", "format": "json"},
-            timeout=8,
+            timeout=10,
         )
         resp.raise_for_status()
         results = (resp.json() or {}).get("results") or []
@@ -83,9 +114,10 @@ class WeatherModule:
                 "latitude": lat,
                 "longitude": lon,
                 "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,surface_pressure,wind_speed_10m",
+                "wind_speed_unit": "ms",
                 "timezone": "auto",
             },
-            timeout=8,
+            timeout=10,
         )
         resp.raise_for_status()
         cur = (resp.json() or {}).get("current") or {}
@@ -120,7 +152,7 @@ class WeatherModule:
                 "forecast_days": max(1, min(int(days), 7)),
                 "timezone": "auto",
             },
-            timeout=8,
+            timeout=10,
         )
         resp.raise_for_status()
         daily = (resp.json() or {}).get("daily") or {}
@@ -138,6 +170,91 @@ class WeatherModule:
                 "description": WMO_DESCRIPTIONS.get(code, "облачно"),
             })
         return {"status": "ok", "city": name, "forecast": forecast, "source": "open-meteo"}
+
+    # ---------------- wttr.in (резервный источник без ключа) ----------------
+    @staticmethod
+    def _first_number(text: str):
+        m = re.search(r"-?\d+(?:[.,]\d+)?", str(text or ""))
+        if not m:
+            return None
+        try:
+            return float(m.group(0).replace(",", "."))
+        except Exception:
+            return None
+
+    def _weather_wttr(self, city: str) -> Dict:
+        url = f"https://wttr.in/{quote(str(city))}"
+        resp = requests.get(
+            url,
+            params={"format": "%l|%C|%t|%f|%h|%w|%P", "lang": "ru", "m": ""},
+            timeout=12,
+            headers={"User-Agent": "curl/8.0"},
+        )
+        resp.raise_for_status()
+        text = (resp.text or "").strip()
+        if not text or "Unknown location" in text or "ERROR" in text.upper():
+            return {"status": "error", "message": f"wttr.in не нашёл город «{city}»"}
+        parts = [p.strip() for p in text.split("|")]
+        if len(parts) < 7:
+            return {"status": "error", "message": f"wttr.in вернул неожиданный ответ: {text[:120]}"}
+        name, desc, temp_s, feels_s, hum_s, wind_s, press_s = parts[:7]
+        temp = self._first_number(temp_s)
+        feels = self._first_number(feels_s)
+        humidity = self._first_number(hum_s)
+        wind_kmh = self._first_number(wind_s)
+        pressure = self._first_number(press_s)
+        if temp is None:
+            return {"status": "error", "message": f"wttr.in не вернул температуру: {text[:120]}"}
+        wind_ms = round((wind_kmh or 0.0) / 3.6, 1)
+        return {
+            "status": "ok",
+            "city": name or city,
+            "temperature": round(temp),
+            "feels_like": round(feels if feels is not None else temp),
+            "description": desc or "облачно",
+            "humidity": int(humidity or 0),
+            "wind_speed": wind_ms,
+            "pressure": round(pressure or 0),
+            "source": "wttr.in",
+        }
+
+    def _forecast_wttr(self, city: str, days: int) -> Dict:
+        url = f"https://wttr.in/{quote(str(city))}"
+        resp = requests.get(
+            url,
+            params={"format": "j1", "lang": "ru"},
+            timeout=12,
+            headers={"User-Agent": "curl/8.0"},
+        )
+        resp.raise_for_status()
+        data = resp.json() or {}
+        weather_days = data.get("weather") or []
+        if not weather_days:
+            return {"status": "error", "message": "wttr.in не вернул прогноз"}
+        forecast = []
+        for day in weather_days[:days]:
+            hourly = day.get("hourly") or []
+            desc = ""
+            if len(hourly) > 4:
+                h = hourly[4]
+                desc_val = h.get("weatherDesc") or []
+                if desc_val and isinstance(desc_val, list):
+                    desc = desc_val[0].get("value", "")
+            forecast.append({
+                "date": day.get("date", ""),
+                "temp_min": round(int(day.get("mintempC", 0) or 0)),
+                "temp_max": round(int(day.get("maxtempC", 0) or 0)),
+                "description": _ru_wttr_desc(desc),
+            })
+        name = city
+        try:
+            nearest = (data.get("nearest_area") or [{}])[0]
+            area = (nearest.get("areaName") or [{}])[0].get("value")
+            if area:
+                name = area
+        except Exception:
+            pass
+        return {"status": "ok", "city": name, "forecast": forecast, "source": "wttr.in"}
 
     # ---------------- Публичный API ----------------
     def get_weather(self, city: str = "Москва") -> Dict:
@@ -171,14 +288,35 @@ class WeatherModule:
                 return weather_info
             except Exception as e:
                 self.logger.warning(f"OpenWeather недоступен ({e}), пробую Open-Meteo")
+        errors = []
         try:
             weather_info = self._weather_open_meteo(city)
             if weather_info.get("status") == "ok":
                 self._cache_put(cache_key, weather_info)
-            return weather_info
+                return weather_info
+            errors.append(f"Open-Meteo: {weather_info.get('message')}")
         except Exception as e:
-            self.logger.error(f"Ошибка получения погоды: {e}")
-            return {"status": "error", "message": f"Не удалось получить погоду (нужен интернет): {e}"}
+            errors.append(f"Open-Meteo: {e}")
+            self.logger.warning(f"Open-Meteo недоступен: {e}")
+        # Резервный источник без ключа — wttr.in (другой домен/маршрут)
+        try:
+            weather_info = self._weather_wttr(city)
+            if weather_info.get("status") == "ok":
+                self._cache_put(cache_key, weather_info)
+                return weather_info
+            errors.append(f"wttr.in: {weather_info.get('message')}")
+        except Exception as e:
+            errors.append(f"wttr.in: {e}")
+            self.logger.warning(f"wttr.in недоступен: {e}")
+        self.logger.error(f"Ошибка получения погоды: {'; '.join(errors)}")
+        return {
+            "status": "error",
+            "message": (
+                "Не удалось получить погоду: сервисы Open-Meteo и wttr.in недоступны. "
+                "Проверьте VPN/прокси/брандмауэр (Python-запросы должны иметь доступ в интернет) "
+                "или попробуйте позже.\nДетали: " + "; ".join(errors)
+            ),
+        }
 
     def get_forecast(self, city: str = "Москва", days: int = 5) -> Dict:
         """Получить прогноз погоды: OpenWeather при наличии ключа, иначе Open-Meteo."""
@@ -214,14 +352,29 @@ class WeatherModule:
                 return result
             except Exception as e:
                 self.logger.warning(f"OpenWeather forecast недоступен ({e}), пробую Open-Meteo")
+        errors = []
         try:
             result = self._forecast_open_meteo(city, days)
             if result.get("status") == "ok":
                 self._cache_put(cache_key, result)
-            return result
+                return result
+            errors.append(f"Open-Meteo: {result.get('message')}")
         except Exception as e:
-            self.logger.error(f"Ошибка получения прогноза: {e}")
-            return {"status": "error", "message": f"Не удалось получить прогноз (нужен интернет): {e}"}
+            errors.append(f"Open-Meteo: {e}")
+            self.logger.warning(f"Open-Meteo forecast недоступен: {e}")
+        try:
+            result = self._forecast_wttr(city, days)
+            if result.get("status") == "ok":
+                self._cache_put(cache_key, result)
+                return result
+            errors.append(f"wttr.in: {result.get('message')}")
+        except Exception as e:
+            errors.append(f"wttr.in: {e}")
+            self.logger.warning(f"wttr.in forecast недоступен: {e}")
+        return {
+            "status": "error",
+            "message": "Не удалось получить прогноз погоды (Open-Meteo и wttr.in недоступны): " + "; ".join(errors),
+        }
 
     def format_weather_message(self, weather: Dict) -> str:
         if weather.get("status") != "ok":

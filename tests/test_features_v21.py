@@ -77,6 +77,38 @@ class WeatherNewsFallbackTests(unittest.TestCase):
         self.assertEqual(res["temperature"], 3)
         self.assertEqual(res["description"], "пасмурно")
 
+    def test_weather_falls_back_to_wttr_when_open_meteo_times_out(self):
+        from modules.weather import WeatherModule
+
+        class Resp:
+            def __init__(self, payload=None, text=""):
+                self.payload = payload
+                self.text = text
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        def fake_get(url, params=None, timeout=None, headers=None):
+            if "geocoding" in url:
+                return Resp({"results": [{"name": "Москва", "latitude": 55.75, "longitude": 37.62}]})
+            if "api.open-meteo.com" in url:
+                raise TimeoutError("read timed out")
+            if "wttr.in" in url:
+                return Resp(text="Москва|Слабый снег|-2°C|-7°C|93%|↖16km/h|1013hPa")
+            raise AssertionError(url)
+
+        with patch("modules.weather.requests.get", side_effect=fake_get):
+            wm = WeatherModule(self._brain_no_keys())
+            res = wm.get_weather("Москва")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["source"], "wttr.in")
+        self.assertEqual(res["temperature"], -2)
+        self.assertAlmostEqual(res["wind_speed"], 4.4, places=1)
+        self.assertEqual(res["pressure"], 1013)
+
     def test_news_uses_rss_without_key(self):
         from modules.news import NewsModule
 
