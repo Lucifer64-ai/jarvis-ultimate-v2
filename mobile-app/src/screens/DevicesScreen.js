@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Alert } from 'react-native';
+import { colors } from '../theme';
 import { AuthContext } from '../services/AuthContext';
 import ApiService from '../services/ApiService';
 
@@ -66,11 +67,11 @@ export default function DevicesScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f0f1e',
+    backgroundColor: '#02060c',
     padding: 20,
   },
   deviceCard: {
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#071523',
     borderRadius: 10,
     padding: 15,
     marginBottom: 10,
@@ -78,37 +79,37 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#333',
+    borderColor: 'rgba(84,170,210,0.16)',
   },
   deviceInfo: {
     flex: 1,
   },
   deviceName: {
     fontSize: 16,
-    color: '#fff',
+    color: '#ecfaff',
     fontWeight: 'bold',
     marginBottom: 5,
   },
   deviceType: {
     fontSize: 12,
-    color: '#666',
+    color: '#587a90',
   },
   toggleButton: {
-    backgroundColor: '#333',
+    backgroundColor: 'rgba(84,170,210,0.16)',
     borderRadius: 20,
     padding: 10,
     paddingHorizontal: 20,
   },
   toggleButtonOn: {
-    backgroundColor: '#00d4ff',
+    backgroundColor: '#36e8ff',
   },
   toggleText: {
-    color: '#fff',
+    color: '#ecfaff',
     fontWeight: 'bold',
   },
   emptyText: {
     textAlign: 'center',
-    color: '#666',
+    color: '#587a90',
     fontSize: 16,
     marginTop: 50,
   },

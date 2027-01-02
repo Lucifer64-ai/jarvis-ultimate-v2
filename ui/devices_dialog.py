@@ -18,20 +18,22 @@ class DevicesDialog(QDialog):
         self.setWindowTitle("JARVIS — безопасность и устройства")
         self.resize(560, 520)
         self.setStyleSheet("""
-            QDialog { background-color: #06101c; color: #e6f4ff; }
-            QLabel { color: #e6f4ff; }
+            QDialog { background-color: #040b13; color: #e6f5ff; }
+            QLabel { color: #dff6ff; }
             QListWidget {
-                background-color: #0a1a2b; color: #e6f4ff;
-                border: 1px solid #0e4d6e; border-radius: 6px; padding: 4px;
+                background-color: rgba(4, 14, 24, 220); color: #e6f5ff;
+                border: 1px solid rgba(72, 190, 230, 80); border-radius: 10px; padding: 4px;
             }
-            QListWidget::item { padding: 6px; }
-            QCheckBox { color: #bfe9ff; }
+            QListWidget::item { padding: 8px; border-bottom: 1px solid rgba(70,160,200,45); }
+            QListWidget::item:selected { background: rgba(18, 78, 108, 180); border-radius: 6px; }
+            QCheckBox { color: #bfe9ff; spacing: 7px; }
             QPushButton {
-                background-color: #0b73b5; color: #ffffff; border: none;
-                border-radius: 6px; padding: 8px 12px; font-weight: bold;
+                background-color: rgba(14, 85, 118, 210); color: #f2fcff;
+                border: 1px solid rgba(80, 220, 250, 110); border-radius: 9px;
+                padding: 8px 12px; font-weight: 700;
             }
-            QPushButton:hover { background-color: #1192df; }
-            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+            QPushButton:hover { background-color: rgba(24, 128, 170, 235); border-color: #62f4ff; }
+            QPushButton:disabled { background-color: #152a38; color: #6a8798; }
         """)
 
         layout = QVBoxLayout(self)
@@ -39,7 +41,7 @@ class DevicesDialog(QDialog):
         layout.setSpacing(10)
 
         title = QLabel("Защита подключения (Steam Guard)")
-        title.setStyleSheet("color:#00e5ff; font-size:18px; font-weight:bold;")
+        title.setStyleSheet("color:#bff7ff; font-size:18px; font-weight:800; letter-spacing:1px;")
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
 
@@ -56,11 +58,11 @@ class DevicesDialog(QDialog):
             "После одобрения телефон запоминается как доверенное устройство."
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        hint.setStyleSheet("color:#6f9bb0; font-size:11px;")
         layout.addWidget(hint)
 
         self.info = QLabel("")
-        self.info.setStyleSheet("color:#9fdcff; font-size:12px;")
+        self.info.setStyleSheet("color:#9defff; font-size:12px;")
         layout.addWidget(self.info)
 
         self.list = QListWidget()
@@ -117,7 +119,7 @@ class DevicesDialog(QDialog):
             created = str(d.get("created", ""))[:10]
             expires = str(d.get("expires", ""))[:10]
             item = QListWidgetItem(
-                f"📱 {d.get('device_name', 'Устройство')}\n"
+                f"{d.get('device_name', 'Устройство')}\n"
                 f"    добавлено: {created or '—'}   действует до: {expires or '—'}   id: {d.get('id', '?')}"
             )
             item.setData(Qt.UserRole, d.get("id"))

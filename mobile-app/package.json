@@ -1,6 +1,6 @@
 {
   "name": "jarvis-mobile",
-  "version": "1.0.0",
+  "version": "2.4.0",
   "description": "JARVIS Ultimate Mobile App - управление AI-ассистентом с телефона",
   "main": "index.js",
   "scripts": {

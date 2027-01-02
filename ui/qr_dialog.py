@@ -28,21 +28,22 @@ class QRDialog(QDialog):
         self.setWindowTitle("Подключение телефона — JARVIS")
         self.resize(520, 720)
         self.setStyleSheet("""
-            QDialog { background-color: #06101c; color: #e6f4ff; }
-            QLabel { color: #e6f4ff; }
+            QDialog { background-color: #040b13; color: #e6f5ff; }
+            QLabel { color: #dff6ff; }
             QPushButton {
-                background-color: #0b73b5; color: #ffffff; border: none;
-                border-radius: 6px; padding: 8px 12px; font-weight: bold;
+                background-color: rgba(14, 85, 118, 210); color: #f2fcff;
+                border: 1px solid rgba(80, 220, 250, 110); border-radius: 9px;
+                padding: 8px 12px; font-weight: 700;
             }
-            QPushButton:hover { background-color: #1192df; }
-            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+            QPushButton:hover { background-color: rgba(24, 128, 170, 235); border-color: #62f4ff; }
+            QPushButton:disabled { background-color: #152a38; color: #6a8798; }
             QComboBox {
-                background-color: #0a1a2b; color: #bfe9ff;
-                border: 1px solid #0e4d6e; border-radius: 4px; padding: 4px;
+                background-color: rgba(4, 14, 24, 220); color: #bfe9ff;
+                border: 1px solid rgba(72, 190, 230, 80); border-radius: 8px; padding: 5px;
             }
             QTextEdit {
-                background-color: #0a1a2b; color: #bfe9ff;
-                border: 1px solid #0e4d6e; border-radius: 6px;
+                background-color: rgba(4, 14, 24, 220); color: #b9f7ff;
+                border: 1px solid rgba(72, 190, 230, 80); border-radius: 10px;
                 font-family: 'Consolas', monospace; font-size: 11px;
             }
         """)
@@ -52,20 +53,20 @@ class QRDialog(QDialog):
         layout.setSpacing(8)
 
         title = QLabel("Подключение Android-приложения")
-        title.setStyleSheet("color:#00e5ff; font-size:18px; font-weight:bold;")
+        title.setStyleSheet("color:#bff7ff; font-size:18px; font-weight:800; letter-spacing:1px;")
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
 
         self.info = QLabel("")
         self.info.setAlignment(Qt.AlignCenter)
         self.info.setWordWrap(True)
-        self.info.setStyleSheet("color:#9fdcff; font-size:12px;")
+        self.info.setStyleSheet("color:#9defff; font-size:12px;")
         layout.addWidget(self.info)
 
         # Выбор IP для локальной сети (LAN / Tailscale)
         net_row = QHBoxLayout()
         net_label = QLabel("Сеть:")
-        net_label.setStyleSheet("color:#9fdcff; font-size:12px;")
+        net_label.setStyleSheet("color:#9defff; font-size:12px;")
         net_row.addWidget(net_label)
         self.ip_combo = QComboBox()
         net_row.addWidget(self.ip_combo, stretch=1)
@@ -74,11 +75,11 @@ class QRDialog(QDialog):
         self.qr_label = QLabel()
         self.qr_label.setAlignment(Qt.AlignCenter)
         self.qr_label.setMinimumSize(360, 360)
-        self.qr_label.setStyleSheet("background-color: #ffffff; border-radius: 8px; padding: 6px;")
+        self.qr_label.setStyleSheet("background-color: #ffffff; border-radius: 12px; padding: 8px; border: 1px solid #5ff2ff;")
         layout.addWidget(self.qr_label, stretch=1)
 
         self.hint = QLabel("")
-        self.hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        self.hint.setStyleSheet("color:#6f9bb0; font-size:11px;")
         self.hint.setAlignment(Qt.AlignCenter)
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -91,13 +92,13 @@ class QRDialog(QDialog):
         mode_row = QHBoxLayout()
         self.local_btn = QPushButton("Локальная сеть (Wi-Fi)")
         self.local_btn.clicked.connect(self.use_local)
-        self.tunnel_btn = QPushButton("🌐 Через интернет")
+        self.tunnel_btn = QPushButton("Через интернет")
         self.tunnel_btn.clicked.connect(self.start_tunnel)
         mode_row.addWidget(self.local_btn)
         mode_row.addWidget(self.tunnel_btn)
         layout.addLayout(mode_row)
 
-        self.fw_btn = QPushButton("🛡 Разрешить JARVIS в брандмауэре Windows (UAC)")
+        self.fw_btn = QPushButton("Разрешить JARVIS в брандмауэре Windows (UAC)")
         self.fw_btn.clicked.connect(self._open_firewall)
         if os.name != "nt":
             self.fw_btn.setEnabled(False)
@@ -108,7 +109,7 @@ class QRDialog(QDialog):
         self.copy_btn.clicked.connect(self._copy)
         self.refresh_btn = QPushButton("Обновить QR")
         self.refresh_btn.clicked.connect(self.refresh)
-        self.check_btn = QPushButton("🔌 Проверить соединение")
+        self.check_btn = QPushButton("Проверить соединение")
         self.check_btn.clicked.connect(self.check_connection)
         self.close_btn = QPushButton("Закрыть")
         self.close_btn.clicked.connect(self.close)
@@ -272,7 +273,7 @@ class QRDialog(QDialog):
                 "(например, 192.168.2.x у обоих).\n"
                 "2. Если у ПК несколько сетевых адаптеров — выберите в списке «Сеть» IP вашей Wi-Fi сети.\n"
                 "3. Нажмите «Сканировать QR камерой» в приложении JARVIS, при запросе брандмауэра — разрешите доступ.\n"
-                "Нет общей сети или разные подсети? Нажмите «🌐 Через интернет»."
+                "Нет общей сети или разные подсети? Нажмите «Через интернет»."
             )
 
     def use_local(self):

@@ -1,5 +1,6 @@
 import React, { useContext, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import { colors, spacing, radius } from '../theme';
 import { AuthContext } from '../services/AuthContext';
 import ApiService from '../services/ApiService';
 
@@ -86,29 +87,29 @@ export default function CommandScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f0f1e',
+    backgroundColor: '#02060c',
     padding: 20,
   },
   inputCard: {
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#071523',
     borderRadius: 15,
     padding: 15,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: '#00d4ff',
+    borderColor: '#36e8ff',
   },
   input: {
-    backgroundColor: '#0f0f1e',
+    backgroundColor: '#02060c',
     borderRadius: 10,
     padding: 15,
-    color: '#fff',
+    color: '#ecfaff',
     fontSize: 16,
     minHeight: 100,
     textAlignVertical: 'top',
     marginBottom: 10,
   },
   sendButton: {
-    backgroundColor: '#00d4ff',
+    backgroundColor: '#36e8ff',
     borderRadius: 10,
     padding: 15,
     alignItems: 'center',
@@ -117,7 +118,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   sendButtonText: {
-    color: '#0f0f1e',
+    color: '#02060c',
     fontSize: 16,
     fontWeight: 'bold',
   },
@@ -127,30 +128,30 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#00d4ff',
+    color: '#36e8ff',
     marginBottom: 10,
   },
   quickButton: {
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#071523',
     borderRadius: 10,
     padding: 12,
     marginBottom: 8,
     borderWidth: 1,
-    borderColor: '#333',
+    borderColor: 'rgba(84,170,210,0.16)',
   },
   quickButtonText: {
-    color: '#fff',
+    color: '#ecfaff',
     fontSize: 14,
   },
   resultCard: {
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#071523',
     borderRadius: 15,
     padding: 15,
     borderWidth: 1,
-    borderColor: '#00ff88',
+    borderColor: '#4dffb8',
   },
   resultText: {
-    color: '#fff',
+    color: '#ecfaff',
     fontSize: 12,
     fontFamily: 'monospace',
   },

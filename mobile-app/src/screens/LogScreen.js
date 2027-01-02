@@ -26,7 +26,7 @@ export default function LogScreen() {
         })));
       } else if (ev.type === 'notify') {
         setLogs((prev) => [{
-          command: '🔔 ' + (ev.title || 'J.A.R.V.I.S.'),
+          command: (ev.title || 'J.A.R.V.I.S.'),
           response: ev.message || '',
           status: ev.kind === 'error' ? 'error' : 'ok',
           timestamp: ev.timestamp || new Date().toISOString(),
@@ -62,6 +62,7 @@ export default function LogScreen() {
     <SafeAreaView style={common.screen} edges={['top']}>
       <View style={styles.topBar}>
         <View>
+          <Text style={styles.eyebrow}>EVENT STREAM</Text>
           <Text style={common.title}>Лог</Text>
           <Text style={common.subtitle}>Команды и ответы в реальном времени</Text>
         </View>
@@ -99,12 +100,19 @@ const styles = StyleSheet.create({
   },
   clearText: { color: colors.danger, fontSize: 12, fontWeight: '700' },
   item: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.glass,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.borderSoft,
     padding: spacing.lg,
     marginBottom: spacing.md,
+  },
+  eyebrow: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 4,
   },
   itemHead: {
     flexDirection: 'row',

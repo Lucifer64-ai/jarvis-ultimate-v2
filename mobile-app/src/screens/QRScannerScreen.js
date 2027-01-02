@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import connection from '../services/connection';
 import { explainConnectionError } from '../services/errors';
-import { colors, common, spacing } from '../theme';
+import { colors, common, spacing, radius } from '../theme';
 
 export default function QRScannerScreen({ navigation }) {
   const [qrDataText, setQrDataText] = useState('');
@@ -163,15 +163,16 @@ export default function QRScannerScreen({ navigation }) {
     <SafeAreaView style={common.screen} edges={['bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={common.content} keyboardShouldPersistTaps="handled">
+          <Text style={styles.eyebrow}>LINK ESTABLISHMENT</Text>
           <Text style={common.title}>Подключение</Text>
           <Text style={common.subtitle}>
-            Нажмите «Сканировать QR камерой» и наведите на QR-код в окне JARVIS на компьютере
+            Нажмите «Сканировать QR камерой» и наведите на QR-код в окне J.A.R.V.I.S. на компьютере
           </Text>
 
           <View style={common.card}>
             {(connecting || pendingCode) ? (
               <View style={styles.guardBox}>
-                <Text style={styles.guardTitle}>🛡 Steam Guard — подтверждение входа</Text>
+                <Text style={styles.guardTitle}>STEAM GUARD · ПОДТВЕРЖДЕНИЕ ВХОДА</Text>
                 {pendingCode ? (
                   <Text style={styles.guardCode}>{pendingCode}</Text>
                 ) : (
@@ -219,15 +220,22 @@ export default function QRScannerScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-  guardBox: {
-    backgroundColor: '#123a5e', borderRadius: 10, padding: 14, marginBottom: spacing.md,
-    alignItems: 'center', borderWidth: 1, borderColor: '#00d4ff',
+  eyebrow: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 4,
   },
-  guardTitle: { color: '#9fdcff', fontSize: 14, fontWeight: '700', marginBottom: 8, textAlign: 'center' },
-  guardCode: { color: '#ffffff', fontSize: 34, fontWeight: '800', letterSpacing: 6, marginVertical: 6 },
-  guardWait: { color: '#bfe9ff', fontSize: 14, marginVertical: 8 },
-  guardHint: { color: '#bfe9ff', fontSize: 12, textAlign: 'center', marginTop: 6 },
-  guardError: { color: '#ff8080', fontSize: 12, textAlign: 'center', marginTop: 6 },
+  guardBox: {
+    backgroundColor: colors.glassStrong, borderRadius: radius.lg, padding: 14, marginBottom: spacing.md,
+    alignItems: 'center', borderWidth: 1, borderColor: colors.border,
+  },
+  guardTitle: { color: colors.accent, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, marginBottom: 8, textAlign: 'center' },
+  guardCode: { color: '#ffffff', fontSize: 34, fontWeight: '800', letterSpacing: 7, marginVertical: 6 },
+  guardWait: { color: colors.text, fontSize: 14, marginVertical: 8 },
+  guardHint: { color: colors.textMuted, fontSize: 12, textAlign: 'center', marginTop: 6 },
+  guardError: { color: colors.danger, fontSize: 12, textAlign: 'center', marginTop: 6 },
   label: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: spacing.md },
   multiline: { minHeight: 130, marginBottom: spacing.lg },
   cancelBtn: { alignItems: 'center', paddingVertical: spacing.md, marginTop: spacing.sm },

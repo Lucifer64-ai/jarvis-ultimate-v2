@@ -34,22 +34,47 @@ class SettingsDialog(QDialog):
             self.setWindowTitle("JARVIS — Настройки")
         self.resize(720, 620)
         self.setStyleSheet("""
-            QDialog { background-color: #06101c; color: #e6f4ff; }
-            QLabel { color: #e6f4ff; }
-            QTabWidget::pane { border: 1px solid #0e4d6e; border-radius: 6px; }
-            QTabBar::tab { background: #0a1a2b; color: #bfe9ff; padding: 8px 14px; }
-            QTabBar::tab:selected { background: #0b5d86; color: #ffffff; }
-            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-                background-color: #0a1a2b; color: #e6f4ff;
-                border: 1px solid #0e4d6e; border-radius: 4px; padding: 4px;
+            QDialog { background-color: #040b13; color: #e6f5ff; }
+            QLabel { color: #dff6ff; background: transparent; }
+            QTabWidget::pane { border: 1px solid rgba(72, 205, 240, 85); border-radius: 12px; background: rgba(5, 16, 27, 180); top: -1px; }
+            QTabBar::tab {
+                background: transparent; color: #7fb2c8; padding: 9px 16px;
+                border: 1px solid transparent; border-top-left-radius: 9px; border-top-right-radius: 9px;
+                font-weight: 700; font-size: 11px; letter-spacing: 1px;
             }
-            QCheckBox { color: #bfe9ff; }
+            QTabBar::tab:selected {
+                background: rgba(14, 56, 78, 200); color: #ffffff;
+                border: 1px solid rgba(80, 220, 250, 120); border-bottom-color: transparent;
+            }
+            QTabBar::tab:hover:!selected { color: #d5f5ff; }
+            QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTextEdit {
+                background-color: rgba(4, 14, 24, 220); color: #e6f5ff;
+                border: 1px solid rgba(72, 190, 230, 80); border-radius: 8px; padding: 5px 8px;
+                selection-background-color: rgba(0, 200, 255, 110);
+            }
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus {
+                border: 1px solid #5ff2ff;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #07131f; color: #e6f5ff; border: 1px solid rgba(80, 210, 245, 120);
+                selection-background-color: rgba(20, 100, 130, 200);
+            }
+            QCheckBox { color: #bfe9ff; spacing: 7px; }
             QPushButton {
-                background-color: #0b73b5; color: #ffffff; border: none;
-                border-radius: 6px; padding: 7px 12px; font-weight: bold;
+                background-color: rgba(14, 85, 118, 210); color: #f2fcff;
+                border: 1px solid rgba(80, 220, 250, 110); border-radius: 9px;
+                padding: 8px 14px; font-weight: 700;
             }
-            QPushButton:hover { background-color: #1192df; }
-            QPushButton:disabled { background-color: #1c3a50; color: #7a9bb3; }
+            QPushButton:hover { background-color: rgba(24, 128, 170, 235); border-color: #62f4ff; }
+            QPushButton:pressed { background-color: #0d5d83; }
+            QPushButton:disabled { background-color: #152a38; color: #6a8798; border-color: rgba(80,160,190,50); }
+            QLabel#banner {
+                background: rgba(18, 58, 86, 200); color: #e6f5ff;
+                border: 1px solid rgba(80, 220, 250, 130); border-radius: 10px; padding: 9px;
+            }
+            QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
+            QScrollBar::handle:vertical { background: rgba(80, 190, 225, 120); border-radius: 4px; min-height: 24px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
         """)
 
         root = QVBoxLayout(self)
@@ -62,12 +87,12 @@ class SettingsDialog(QDialog):
             onboarding_done = True
         if not onboarding_done:
             banner = QLabel(
-                "👋 Мастер первого запуска: проверьте микрофон и голос, модель ИИ, "
+                "Мастер первого запуска: проверьте микрофон и голос, модель ИИ, "
                 "при желании подключите телефон по QR и нажмите «Сохранить»."
             )
             banner.setWordWrap(True)
             banner.setStyleSheet(
-                "background:#123a5e; color:#e6f4ff; border:1px solid #00d4ff; "
+                "background:rgba(18,58,86,200); color:#e6f5ff; border:1px solid rgba(80,220,250,130); "
                 "border-radius:6px; padding:8px; font-size:12px;"
             )
             root.addWidget(banner)
@@ -164,9 +189,9 @@ class SettingsDialog(QDialog):
         vf.addRow("Микрофон:", self.mic_combo)
 
         mic_row = QHBoxLayout()
-        self.mic_test_btn = QPushButton("🎤 Проверить микрофон (4 сек)")
+        self.mic_test_btn = QPushButton("Проверить микрофон (4 сек)")
         self.mic_test_btn.clicked.connect(self._test_microphone)
-        self.voice_test_btn = QPushButton("🔊 Прослушать голос")
+        self.voice_test_btn = QPushButton("Прослушать голос")
         self.voice_test_btn.clicked.connect(self._preview_voice)
         mic_row.addWidget(self.mic_test_btn)
         mic_row.addWidget(self.voice_test_btn)
@@ -174,15 +199,15 @@ class SettingsDialog(QDialog):
 
         self.mic_status = QLabel("")
         self.mic_status.setWordWrap(True)
-        self.mic_status.setStyleSheet("color:#9fdcff; font-size:12px;")
+        self.mic_status.setStyleSheet("color:#9defff; font-size:12px;")
         vf.addRow("", self.mic_status)
         self.mic_test_result.connect(self._on_mic_result)
 
         self.vosk_status = QLabel("")
         self.vosk_status.setWordWrap(True)
-        self.vosk_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        self.vosk_status.setStyleSheet("color:#9defff; font-size:11px;")
         vf.addRow("", self.vosk_status)
-        self.vosk_btn = QPushButton("⬇ Скачать улучшенную модель Vosk 0.42 (~1.8 ГБ)")
+        self.vosk_btn = QPushButton("Скачать улучшенную модель Vosk 0.42 (~1.8 ГБ)")
         self.vosk_btn.clicked.connect(self._download_vosk_large)
         vf.addRow("", self.vosk_btn)
         self.vosk_download_progress.connect(lambda s: self.vosk_status.setText(f"Vosk: {s}"))
@@ -254,16 +279,16 @@ class SettingsDialog(QDialog):
         af.addRow("Пресет модели:", self.model_preset)
 
         model_row = QHBoxLayout()
-        self.model_check_btn = QPushButton("🔍 Проверить модель")
+        self.model_check_btn = QPushButton("Проверить модель")
         self.model_check_btn.clicked.connect(self._check_model)
-        self.model_download_btn = QPushButton("⬇ Скачать выбранную модель")
+        self.model_download_btn = QPushButton("Скачать выбранную модель")
         self.model_download_btn.clicked.connect(self._download_selected_model)
         model_row.addWidget(self.model_check_btn)
         model_row.addWidget(self.model_download_btn)
         af.addRow("", model_row)
         self.model_status = QLabel("")
         self.model_status.setWordWrap(True)
-        self.model_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        self.model_status.setStyleSheet("color:#9defff; font-size:11px;")
         af.addRow("", self.model_status)
         self.model_check_result.connect(self._on_model_check_result)
         self.model_download_progress.connect(self._on_model_download_progress)
@@ -275,7 +300,7 @@ class SettingsDialog(QDialog):
 
         gpu_label = QLabel(self._gpu_info_text())
         gpu_label.setWordWrap(True)
-        gpu_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        gpu_label.setStyleSheet("color:#6f9bb0; font-size:11px;")
         af.addRow("", gpu_label)
 
         self.lazy_load = QCheckBox("Ленивая загрузка (загружать модель при первом запросе)")
@@ -319,7 +344,7 @@ class SettingsDialog(QDialog):
             "модель при следующем запросе."
         )
         ai_hint.setWordWrap(True)
-        ai_hint.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        ai_hint.setStyleSheet("color:#6f9bb0; font-size:11px;")
         af.addRow("", ai_hint)
         self.ai_api_key.textChanged.connect(lambda _t: self._sync_text(self.ai_api_key, self.voice_api_key))
         self.voice_api_key.textChanged.connect(lambda _t: self._sync_text(self.voice_api_key, self.ai_api_key))
@@ -356,13 +381,13 @@ class SettingsDialog(QDialog):
             "туннель Cloudflare — его адрес меняется после перезапуска ПК."
         )
         conn_note.setWordWrap(True)
-        conn_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        conn_note.setStyleSheet("color:#6f9bb0; font-size:11px;")
         cf.addWidget(conn_note)
 
         row_conn = QHBoxLayout()
-        self.devices_btn = QPushButton("🛡 Безопасность / Устройства")
+        self.devices_btn = QPushButton("Безопасность / Устройства")
         self.devices_btn.clicked.connect(self._open_devices)
-        self.qr_btn = QPushButton("📱 QR для телефона")
+        self.qr_btn = QPushButton("QR для телефона")
         self.qr_btn.clicked.connect(self._open_qr)
         row_conn.addWidget(self.devices_btn)
         row_conn.addWidget(self.qr_btn)
@@ -370,7 +395,7 @@ class SettingsDialog(QDialog):
 
         self.tunnel_status = QLabel("")
         self.tunnel_status.setWordWrap(True)
-        self.tunnel_status.setStyleSheet("color:#9fdcff; font-size:12px;")
+        self.tunnel_status.setStyleSheet("color:#9defff; font-size:12px;")
         cf.addWidget(self.tunnel_status)
         self.tunnel_stop_btn = QPushButton("Остановить интернет-туннель")
         self.tunnel_stop_btn.clicked.connect(self._stop_tunnel)
@@ -382,10 +407,10 @@ class SettingsDialog(QDialog):
             "«Через интернет» в окне QR либо Tailscale IP (100.x) в списке «Сеть»."
         )
         firewall_note.setWordWrap(True)
-        firewall_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        firewall_note.setStyleSheet("color:#6f9bb0; font-size:11px;")
         cf.addWidget(firewall_note)
 
-        self.fw_btn = QPushButton("🛡 Разрешить JARVIS в брандмауэре Windows (нужен UAC)")
+        self.fw_btn = QPushButton("Разрешить JARVIS в брандмауэре Windows (UAC)")
         self.fw_btn.clicked.connect(self._open_firewall)
         if os.name != "nt":
             self.fw_btn.setEnabled(False)
@@ -427,22 +452,22 @@ class SettingsDialog(QDialog):
             "работают офлайн.\nКлючи сохраняются в файл .env рядом с конфигом приложения."
         )
         keys_note.setWordWrap(True)
-        keys_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        keys_note.setStyleSheet("color:#6f9bb0; font-size:11px;")
         apif.addRow("", keys_note)
 
-        self.services_test_btn = QPushButton("🧪 Проверить сервисы")
+        self.services_test_btn = QPushButton("Проверить сервисы")
         self.services_test_btn.clicked.connect(self._test_services)
         apif.addRow("", self.services_test_btn)
         self.services_status = QLabel("")
         self.services_status.setWordWrap(True)
-        self.services_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        self.services_status.setStyleSheet("color:#9defff; font-size:11px;")
         apif.addRow("", self.services_status)
         self.services_test_result.connect(self._on_services_result)
 
         if self.env_path is not None:
             env_label = QLabel(f"Файл: {self.env_path}")
             env_label.setWordWrap(True)
-            env_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+            env_label.setStyleSheet("color:#6f9bb0; font-size:11px;")
             apif.addRow("", env_label)
         tabs.addTab(api_tab, "Сервисы и ключи")
 
@@ -462,20 +487,20 @@ class SettingsDialog(QDialog):
         sf.addWidget(self.auto_restart)
 
         row_sys = QHBoxLayout()
-        self.logs_btn = QPushButton("📂 Открыть папку логов")
+        self.logs_btn = QPushButton("Открыть папку логов")
         self.logs_btn.clicked.connect(self._open_logs)
-        self.cfg_btn = QPushButton("📄 Открыть config.json")
+        self.cfg_btn = QPushButton("Открыть config.json")
         self.cfg_btn.clicked.connect(self._open_config)
         row_sys.addWidget(self.logs_btn)
         row_sys.addWidget(self.cfg_btn)
         sf.addLayout(row_sys)
 
         row_sys2 = QHBoxLayout()
-        self.diag_btn = QPushButton("🧰 Собрать диагностику")
+        self.diag_btn = QPushButton("Собрать диагностику")
         self.diag_btn.clicked.connect(self._collect_diagnostics)
-        self.upd_btn = QPushButton("🔄 Проверить обновления")
+        self.upd_btn = QPushButton("Проверить обновления")
         self.upd_btn.clicked.connect(self._check_updates)
-        self.reset_upd_btn = QPushButton("↩ Сбросить автообновление")
+        self.reset_upd_btn = QPushButton("Сбросить автообновление")
         self.reset_upd_btn.clicked.connect(self._reset_overlay)
         row_sys2.addWidget(self.diag_btn)
         row_sys2.addWidget(self.upd_btn)
@@ -483,7 +508,7 @@ class SettingsDialog(QDialog):
         sf.addLayout(row_sys2)
         self.update_status = QLabel("")
         self.update_status.setWordWrap(True)
-        self.update_status.setStyleSheet("color:#9fdcff; font-size:11px;")
+        self.update_status.setStyleSheet("color:#9defff; font-size:11px;")
         sf.addWidget(self.update_status)
         self.update_check_result.connect(self._on_update_check_result)
 
@@ -499,7 +524,7 @@ class SettingsDialog(QDialog):
         except Exception:
             self.version_label = QLabel("")
         self.version_label.setWordWrap(True)
-        self.version_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        self.version_label.setStyleSheet("color:#6f9bb0; font-size:11px;")
         sf.addWidget(self.version_label)
 
         try:
@@ -508,7 +533,7 @@ class SettingsDialog(QDialog):
         except Exception:
             self.paths_label = QLabel("")
         self.paths_label.setWordWrap(True)
-        self.paths_label.setStyleSheet("color:#6fa8c9; font-size:11px;")
+        self.paths_label.setStyleSheet("color:#6f9bb0; font-size:11px;")
         sf.addWidget(self.paths_label)
         sf.addStretch()
         tabs.addTab(sys_tab, "Система")

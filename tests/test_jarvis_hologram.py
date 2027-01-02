@@ -59,6 +59,35 @@ class JarvisHologramTests(unittest.TestCase):
             self.assertFalse(img.isNull())
             win.close()
 
+    def test_chat_window_modern_hud_has_animated_hologram(self):
+        from ui.chat_window import ChatWindow
+        from ui.jarvis_hologram import JarvisHologramWidget
+
+        win = ChatWindow(None)
+        self.assertIsInstance(win.hologram, JarvisHologramWidget)
+        self.assertTrue(win._tray_active is False)
+        win.resize(1160, 760)
+        win.show()
+        self.app.processEvents()
+        img = QImage(1160, 760, QImage.Format_ARGB32)
+        img.fill(QColor(2, 6, 12))
+        p = QPainter(img)
+        win.render(p)
+        p.end()
+        self.assertFalse(img.isNull())
+        win.hologram.pulse_response()
+        win.hologram.set_mode("thinking")
+        win.hologram.set_voice_active(True)
+        win.hologram.set_voice_level(0.8)
+        img2 = QImage(256, 256, QImage.Format_ARGB32)
+        img2.fill(QColor(0, 0, 0, 0))
+        p2 = QPainter(img2)
+        win.hologram.render(p2)
+        p2.end()
+        self.assertFalse(img2.isNull())
+        win._allow_close = True
+        win.close()
+
     def test_main_window_uses_jarvis_hologram(self):
         from ui.main_window import MainWindow
         from ui.jarvis_hologram import JarvisHologramWidget

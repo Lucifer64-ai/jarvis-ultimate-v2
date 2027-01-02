@@ -66,6 +66,7 @@ export default function TasksScreen() {
     <SafeAreaView style={common.screen} edges={['top']}>
       <View style={styles.topBar}>
         <View>
+          <Text style={styles.eyebrow}>MISSION ARCHIVE</Text>
           <Text style={common.title}>Задачи</Text>
           <Text style={common.subtitle}>История запросов к J.A.R.V.I.S.</Text>
         </View>
@@ -108,20 +109,27 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: radius.md,
-    backgroundColor: colors.card,
+    backgroundColor: colors.glass,
     borderWidth: 1,
-    borderColor: colors.borderSoft,
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   refreshIcon: { color: colors.accent, fontSize: 20, fontWeight: '700' },
   item: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.glass,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.borderSoft,
     padding: spacing.lg,
     marginBottom: spacing.md,
+  },
+  eyebrow: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 4,
   },
   itemHead: {
     flexDirection: 'row',

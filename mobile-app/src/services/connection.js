@@ -5,7 +5,7 @@
  * - foreground-сервис, пока приложение на связи;
  * - хранит историю событий/докладов.
  */
-import { NativeModules, Platform } from 'react-native';
+import { NativeModules, Platform, AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import WebSocketService from './websocket';
 
@@ -18,6 +18,23 @@ class ConnectionService {
     this.connected = false;
     this.lastMessage = null;
     this.events = [];
+    this._appState = AppState.currentState || 'active';
+    this._appStateSub = AppState.addEventListener('change', (state) => {
+      this._appState = state;
+      this._syncForegroundService();
+    });
+  }
+
+  _syncForegroundService() {
+    if (!this.connected || !Native) return;
+    try {
+      if (this._appState === 'active') {
+        // Пока приложение открыто, постоянное уведомление не показываем.
+        if (Native.stopConnectionService) Native.stopConnectionService().catch(() => {});
+      } else if (Native.startConnectionService) {
+        Native.startConnectionService('J.A.R.V.I.S. — соединение активно').catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
   }
 
   addListener(fn) {
@@ -58,9 +75,7 @@ class ConnectionService {
       onConnect: () => {
         this.connected = true;
         this._emit({ type: 'connected' });
-        if (Native && Native.startConnectionService) {
-          Native.startConnectionService('J.A.R.V.I.S. — постоянное подключение').catch(() => {});
-        }
+        this._syncForegroundService();
       },
       onDisconnect: () => {
         this.connected = false;
@@ -77,12 +92,14 @@ class ConnectionService {
           this._showNotification({
             title: 'JARVIS — подтверждение входа',
             message: `Подтвердите подключение на компьютере JARVIS.\n${code}`.trim(),
-          });
+            kind: 'auth',
+          }, { native: true });
         } else if (data.type === 'auth_error' || data.type === 'auth_denied') {
           this._showNotification({
             title: 'JARVIS — доступ отклонён',
             message: data.message || 'Подключение отклонено на компьютере',
-          });
+            kind: 'error',
+          }, { native: true });
         }
         // События подключения не дублируем
         if (data.type !== 'welcome') this._emit(data);
@@ -93,11 +110,25 @@ class ConnectionService {
     return this.ws;
   }
 
-  _showNotification(data) {
+  _showNotification(data, opts = {}) {
     const title = data.title || 'J.A.R.V.I.S.';
     const message = data.message || '';
+    // Ответы J.A.R.V.I.S. по умолчанию показываются голограммой/лентой внутри
+    // приложения. Системные Android-уведомления — только если пользователь
+    // включил их в настройках (или это подтверждение входа Steam Guard).
+    const authNative = opts.native === true && data.kind === 'auth';
     if (Native && Native.showNotification) {
-      Native.showNotification(String(title), String(message)).catch(() => {});
+      if (authNative) {
+        Native.showNotification(String(title), String(message)).catch(() => {});
+      } else {
+        AsyncStorage.getItem('nativeNotifications')
+          .then((v) => {
+            if (v === 'true') {
+              Native.showNotification(String(title), String(message)).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
     }
     this._emit({ type: 'notify', title, message, kind: data.kind, data: data.data });
   }

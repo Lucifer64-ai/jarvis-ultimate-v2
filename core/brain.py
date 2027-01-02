@@ -491,10 +491,12 @@ class JarvisBrain:
             self.command_processor = None
 
     def _on_speech_detected(self, text: str):
-        """Callback при обнаружении речи."""
+        """Callback при обнаружении речи (без системных уведомлений — голограмма в UI)."""
         self.logger.info(f"Обнаружена речь: {text}")
-        if self.toast_notifications:
-            self.toast_notifications.show_toast("JARVIS", f"Слышу: {text[:50]}...")
+        try:
+            self._notify_ui_status(f"Слышу: {text}")
+        except Exception:
+            pass
 
     def _on_command_recognized(self, text: str, result: Dict):
         """Callback при распознавании команды."""
@@ -812,12 +814,12 @@ class JarvisBrain:
                             "agent": result.get('agent', 'Unknown')
                         }
 
-                if self.toast_notifications:
-                    self.toast_notifications.show_toast(
-                        "JARVIS Agent",
-                        f"Задача выполнена: {result.get('message', 'успешно')}",
-                        duration=5000
+                try:
+                    self._notify_ui_status(
+                        f"Задача выполнена: {result.get('message', 'успешно')}"
                     )
+                except Exception:
+                    pass
 
                 return {
                     "status": "success",
@@ -2412,8 +2414,10 @@ class JarvisBrain:
         except Exception:
             pass
 
-        if self.toast_notifications:
-            self.toast_notifications.show_toast("JARVIS", "Система запущена")
+        try:
+            self._notify_ui_status("Система J.A.R.V.I.S. запущена")
+        except Exception:
+            pass
 
     def stop(self):
         """Остановка системы JARVIS."""
@@ -2431,8 +2435,10 @@ class JarvisBrain:
         except Exception:
             pass
 
-        if self.toast_notifications:
-            self.toast_notifications.show_toast("JARVIS", "Система остановлена")
+        try:
+            self._notify_ui_status("Система J.A.R.V.I.S. остановлена")
+        except Exception:
+            pass
 
         self.logger.info("JARVIS остановлен")
 

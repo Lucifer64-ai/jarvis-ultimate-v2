@@ -35,7 +35,7 @@ class ArcReactorWidget(JarvisHologramWidget):
     """Голограмма J.A.R.V.I.S. — центральный анимированный элемент окна."""
 
     def __init__(self, parent=None):
-        super().__init__(parent, size=240, show_status=True)
+        super().__init__(parent, size=270, show_status=True)
 
 
 class StatusIndicator(QWidget):
@@ -85,8 +85,8 @@ class StatusIndicator(QWidget):
             painter.drawEllipse(8 - dot_size, 7 - dot_size, dot_size * 5, dot_size * 5)
 
         # Текст метки
-        painter.setPen(QPen(QColor(200, 230, 255)))
-        font = QFont("Arial", 10)
+        painter.setPen(QPen(QColor(201, 242, 255)))
+        font = QFont("Segoe UI", 10)
         painter.setFont(font)
         painter.drawText(24, 20, self.label_text)
 
@@ -106,9 +106,9 @@ class CommandPanel(QWidget):
         super().__init__(parent)
         self.setStyleSheet("""
             QWidget {
-                background-color: rgba(0, 15, 30, 200);
-                border: 1px solid rgb(0, 191, 255);
-                border-radius: 8px;
+                background-color: rgba(5, 19, 32, 190);
+                border: 1px solid rgba(72, 205, 240, 80);
+                border-radius: 12px;
             }
         """)
 
@@ -118,7 +118,7 @@ class CommandPanel(QWidget):
 
         # Заголовок
         title = QLabel("JARVIS COMMAND CONSOLE")
-        title.setStyleSheet("color: rgb(0, 255, 255); font-size: 13px; font-weight: bold; letter-spacing: 2px;")
+        title.setStyleSheet("color: #bff7ff; font-size: 11px; font-weight: bold; letter-spacing: 2px;")
         layout.addWidget(title)
 
         # История команд
@@ -127,10 +127,10 @@ class CommandPanel(QWidget):
         self.command_history.setMaximumHeight(140)
         self.command_history.setStyleSheet("""
             QTextEdit {
-                background-color: rgba(0, 5, 15, 180);
-                border: 1px solid rgb(0, 100, 150);
-                border-radius: 4px;
-                color: rgb(0, 255, 255);
+                background-color: rgba(3, 11, 20, 190);
+                border: 1px solid rgba(70, 170, 210, 60);
+                border-radius: 10px;
+                color: #a9f4ff;
                 font-family: 'Consolas', 'Monaco', monospace;
                 font-size: 12px;
                 padding: 8px;
@@ -146,23 +146,23 @@ class CommandPanel(QWidget):
         input_layout.setSpacing(8)
 
         prompt = QLabel(">")
-        prompt.setStyleSheet("color: rgb(0, 255, 255); font-size: 13px; font-weight: bold;")
+        prompt.setStyleSheet("color: #5ff2ff; font-size: 13px; font-weight: bold;")
         input_layout.addWidget(prompt)
 
         self.input_field = QLineEdit()
         self.input_field.setPlaceholderText("Введите команду...")
         self.input_field.setStyleSheet("""
             QLineEdit {
-                background-color: rgba(0, 10, 25, 180);
-                border: 1px solid rgb(0, 191, 255);
-                border-radius: 4px;
-                color: rgb(255, 255, 255);
+                background-color: rgba(3, 11, 20, 190);
+                border: 1px solid rgba(70, 190, 230, 90);
+                border-radius: 9px;
+                color: #f0fbff;
                 font-family: 'Consolas', monospace;
                 font-size: 13px;
-                padding: 6px;
+                padding: 7px 9px;
             }
             QLineEdit:focus {
-                border: 1px solid rgb(0, 255, 255);
+                border: 1px solid #5ff2ff;
             }
         """)
         self.input_field.returnPressed.connect(self._on_enter)
@@ -171,24 +171,17 @@ class CommandPanel(QWidget):
         self.send_btn = QPushButton("ОТПРАВИТЬ")
         self.send_btn.setStyleSheet("""
             QPushButton {
-                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgb(0, 150, 255),
-                    stop:1 rgb(0, 100, 200));
-                color: rgb(255, 255, 255);
+                background-color: #27e6ff;
+                color: #021019;
                 border: none;
-                border-radius: 4px;
-                padding: 6px 16px;
-                font-weight: bold;
-                font-size: 12px;
+                border-radius: 9px;
+                padding: 7px 16px;
+                font-weight: 800;
+                font-size: 11px;
+                letter-spacing: 1px;
             }
-            QPushButton:hover {
-                background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgb(0, 191, 255),
-                    stop:1 rgb(0, 150, 255));
-            }
-            QPushButton:pressed {
-                background-color: rgb(0, 100, 200);
-            }
+            QPushButton:hover { background-color: #6ef4ff; }
+            QPushButton:pressed { background-color: #15b9da; }
         """)
         self.send_btn.clicked.connect(self._on_enter)
         input_layout.addWidget(self.send_btn)
@@ -222,9 +215,9 @@ class MetricsPanel(QWidget):
         super().__init__(parent)
         self.setStyleSheet("""
             QWidget {
-                background-color: rgba(0, 15, 30, 180);
-                border: 1px solid rgb(0, 191, 255);
-                border-radius: 8px;
+                background-color: rgba(5, 19, 32, 175);
+                border: 1px solid rgba(72, 205, 240, 75);
+                border-radius: 12px;
             }
         """)
 
@@ -233,7 +226,7 @@ class MetricsPanel(QWidget):
         layout.setSpacing(12)
 
         title = QLabel("SYSTEM METRICS")
-        title.setStyleSheet("color: rgb(0, 255, 255); font-size: 13px; font-weight: bold; letter-spacing: 2px;")
+        title.setStyleSheet("color: #bff7ff; font-size: 11px; font-weight: bold; letter-spacing: 2px;")
         layout.addWidget(title)
 
         self.cpu_label = self._create_metric_row("CPU", "0%")
@@ -250,11 +243,11 @@ class MetricsPanel(QWidget):
     def _create_metric_row(self, name: str, value: str) -> QLabel:
         row = QHBoxLayout()
         name_label = QLabel(name)
-        name_label.setStyleSheet("color: rgb(0, 191, 255); font-size: 11px; font-weight: bold;")
+        name_label.setStyleSheet("color: #6fc6df; font-size: 10px; font-weight: bold; letter-spacing: 1px;")
         name_label.setFixedWidth(50)
 
         value_label = QLabel(value)
-        value_label.setStyleSheet("color: rgb(0, 255, 255); font-size: 12px; font-family: 'Consolas', monospace;")
+        value_label.setStyleSheet("color: #b9f7ff; font-size: 12px; font-family: 'Consolas', monospace;")
         value_label.setFixedWidth(80)
 
         row.addWidget(name_label)
@@ -394,9 +387,24 @@ class MainWindow(QMainWindow):
         self.setStyleSheet("""
             QMainWindow {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #050a14,
-                    stop:0.5 #0a1526,
-                    stop:1 #050a14);
+                    stop:0 #02070d,
+                    stop:0.5 #061422,
+                    stop:1 #02070d);
+            }
+            QLabel { color: #dff6ff; }
+            QPushButton {
+                background-color: rgba(12, 52, 76, 180);
+                border: 1px solid rgba(80, 210, 245, 120);
+                border-radius: 9px;
+                color: #dff8ff;
+                font-weight: 700;
+                font-size: 10px;
+                padding: 7px 10px;
+                letter-spacing: 1px;
+            }
+            QPushButton:hover {
+                background-color: rgba(24, 104, 136, 220);
+                border-color: #62f4ff;
             }
         """)
 
@@ -414,7 +422,7 @@ class MainWindow(QMainWindow):
         # Статус индикаторы
         status_group = QVBoxLayout()
         status_title = QLabel("СИСТЕМНЫЙ СТАТУС")
-        status_title.setStyleSheet("color: #00bfff; font-size: 12px; font-weight: bold; letter-spacing: 2px;")
+        status_title.setStyleSheet("color: #9defff; font-size: 11px; font-weight: bold; letter-spacing: 2px;")
         status_group.addWidget(status_title)
 
         self.cpu_ind = StatusIndicator("Процессор", "#00bfff")
@@ -441,20 +449,7 @@ class MainWindow(QMainWindow):
         self.btn_settings = QPushButton("НАСТРОЙКИ")
 
         for btn in (self.btn_wake, self.btn_sleep, self.btn_settings):
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: rgba(0, 150, 255, 120);
-                    border: 1px solid rgb(0, 191, 255);
-                    border-radius: 4px;
-                    color: rgb(255, 255, 255);
-                    font-weight: bold;
-                    font-size: 11px;
-                    padding: 6px;
-                }
-                QPushButton:hover {
-                    background-color: rgba(0, 200, 255, 180);
-                }
-            """)
+            btn.setCursor(Qt.PointingHandCursor)
 
         btn_layout.addWidget(self.btn_wake)
         btn_layout.addWidget(self.btn_sleep)
@@ -474,18 +469,18 @@ class MainWindow(QMainWindow):
 
         # Название
         title = QLabel("J.A.R.V.I.S")
-        title.setStyleSheet("color: #00ffff; font-size: 40px; font-weight: bold; letter-spacing: 8px;")
+        title.setStyleSheet("color: #f2fcff; font-size: 40px; font-weight: 800; letter-spacing: 10px;")
         title.setAlignment(Qt.AlignCenter)
         center_panel.addWidget(title)
 
         subtitle = QLabel("Just A Rather Very Intelligent System")
-        subtitle.setStyleSheet("color: #00bfff; font-size: 13px; letter-spacing: 3px;")
+        subtitle.setStyleSheet("color: #6fc6df; font-size: 12px; letter-spacing: 3px;")
         subtitle.setAlignment(Qt.AlignCenter)
         center_panel.addWidget(subtitle)
 
         # Статус строка
         self.status_label = QLabel("СИСТЕМА ГОТОВА")
-        self.status_label.setStyleSheet("color: #00ff80; font-size: 12px; font-weight: bold;")
+        self.status_label.setStyleSheet("color: #7dffcf; font-size: 12px; font-weight: bold; letter-spacing: 2px;")
         self.status_label.setAlignment(Qt.AlignCenter)
         center_panel.addWidget(self.status_label)
 
@@ -501,12 +496,12 @@ class MainWindow(QMainWindow):
 
         # Часы
         self.time_label = QLabel()
-        self.time_label.setStyleSheet("color: #00ffff; font-size: 56px; font-weight: bold; font-family: 'Consolas', monospace;")
+        self.time_label.setStyleSheet("color: #bff7ff; font-size: 54px; font-weight: 800; font-family: 'Consolas', monospace;")
         self.time_label.setAlignment(Qt.AlignCenter)
         right_panel.addWidget(self.time_label)
 
         self.date_label = QLabel()
-        self.date_label.setStyleSheet("color: #00bfff; font-size: 16px; font-weight: bold;")
+        self.date_label.setStyleSheet("color: #6fc6df; font-size: 14px; font-weight: 600;")
         self.date_label.setAlignment(Qt.AlignCenter)
         right_panel.addWidget(self.date_label)
 
@@ -515,15 +510,15 @@ class MainWindow(QMainWindow):
         # Информация о системе
         info_group = QVBoxLayout()
         info_title = QLabel("ИНФОРМАЦИЯ")
-        info_title.setStyleSheet("color: #00bfff; font-size: 12px; font-weight: bold; letter-spacing: 2px;")
+        info_title.setStyleSheet("color: #9defff; font-size: 11px; font-weight: bold; letter-spacing: 2px;")
         info_group.addWidget(info_title)
 
         self.info_hostname = QLabel("Хост: -")
-        self.info_hostname.setStyleSheet("color: #ffffff; font-size: 12px;")
+        self.info_hostname.setStyleSheet("color: #dff6ff; font-size: 12px;")
         self.info_ip = QLabel("IP: -")
-        self.info_ip.setStyleSheet("color: #ffffff; font-size: 12px;")
+        self.info_ip.setStyleSheet("color: #dff6ff; font-size: 12px;")
         self.info_proc = QLabel("Процессы: -")
-        self.info_proc.setStyleSheet("color: #ffffff; font-size: 12px;")
+        self.info_proc.setStyleSheet("color: #dff6ff; font-size: 12px;")
 
         info_group.addWidget(self.info_hostname)
         info_group.addWidget(self.info_ip)
@@ -623,6 +618,10 @@ class MainWindow(QMainWindow):
                 result = self.brain.process_command(command)
                 response = result.get('message', str(result)) if isinstance(result, dict) else str(result)
                 self.command_panel.add_command("", response)
+                try:
+                    self.arc_reactor.pulse_response()
+                except Exception:
+                    pass
                 self.set_status("ГОТОВ")
                 if hasattr(self.brain, "speak"):
                     self.brain.speak(response)
@@ -633,8 +632,8 @@ class MainWindow(QMainWindow):
     def set_status(self, status: str):
         self.status_label.setText(status)
         self.arc_reactor.set_status(status)
-        color = "#00ff80" if status in ("ГОТОВ К РАБОТЕ", "ГОТОВ") else "#ffaa00" if status == "ОБРАБОТКА" else "#ff4444"
-        self.status_label.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: bold;")
+        color = "#7dffcf" if status in ("ГОТОВ К РАБОТЕ", "ГОТОВ") else "#ffc857" if status == "ОБРАБОТКА" else "#ff6b7d"
+        self.status_label.setStyleSheet(f"color: {color}; font-size: 12px; font-weight: bold; letter-spacing: 2px;")
 
     def set_voice_active(self, active: bool):
         self.voice_wave.set_active(active)
@@ -722,7 +721,7 @@ def run_interface(brain=None):
         _ver = "2.1.0"
     app.setApplicationVersion(_ver)
 
-    font = QFont("Arial", 10)
+    font = QFont("Segoe UI", 10)
     app.setFont(font)
 
     # HUD-окно можно создать только после QApplication

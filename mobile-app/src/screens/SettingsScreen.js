@@ -28,6 +28,7 @@ export default function SettingsScreen({ navigation }) {
   const [serverPort, setServerPort] = useState('8765');
   const [apiPort, setApiPort] = useState('8080');
   const [autoConnect, setAutoConnect] = useState(true);
+  const [nativeNotifications, setNativeNotifications] = useState(false);
   const [llmMode, setLlmMode] = useState('auto');
   const [wsUrl, setWsUrl] = useState('');
   const [savedWsUrl, setSavedWsUrl] = useState('');
@@ -42,6 +43,7 @@ export default function SettingsScreen({ navigation }) {
       const port = await AsyncStorage.getItem('server_port');
       const api = await AsyncStorage.getItem('api_port');
       const auto = await AsyncStorage.getItem('autoConnect');
+      const nativeNotif = await AsyncStorage.getItem('nativeNotifications');
       const mode = await AsyncStorage.getItem('llmMode');
       const wsu = await AsyncStorage.getItem('ws_url');
       const apiu = await AsyncStorage.getItem('api_url');
@@ -50,6 +52,7 @@ export default function SettingsScreen({ navigation }) {
       if (port) setServerPort(port);
       if (api) setApiPort(api);
       if (auto) setAutoConnect(auto === 'true');
+      setNativeNotifications(nativeNotif === 'true');
       if (mode) setLlmMode(mode);
       setWsUrl(wsu || '');
       setSavedWsUrl(wsu || '');
@@ -122,6 +125,7 @@ export default function SettingsScreen({ navigation }) {
         ['server_port', String(serverPort || (parsed && parsed[2]) || '8765').trim()],
         ['api_port', String(apiPort || '8080').trim()],
         ['autoConnect', autoConnect ? 'true' : 'false'],
+        ['nativeNotifications', nativeNotifications ? 'true' : 'false'],
         ['llmMode', llmMode],
         ['ws_url', manualWsUrl],
         ['api_url', apiCleared ? '' : (apiUrl || '')],
@@ -173,8 +177,9 @@ export default function SettingsScreen({ navigation }) {
         >
           <View style={common.headerRow}>
             <View>
+              <Text style={styles.eyebrow}>SYSTEM CONFIG</Text>
               <Text style={common.title}>Настройки</Text>
-              <Text style={common.subtitle}>Подключение к компьютеру с JARVIS</Text>
+              <Text style={common.subtitle}>Подключение к компьютеру с J.A.R.V.I.S.</Text>
             </View>
           </View>
 
@@ -291,7 +296,23 @@ export default function SettingsScreen({ navigation }) {
             <Switch
               value={autoConnect}
               onValueChange={setAutoConnect}
-              trackColor={{ false: '#2a3a52', true: colors.accent }}
+              trackColor={{ false: '#182b3c', true: colors.accent }}
+              thumbColor={Platform.OS === 'android' ? '#ffffff' : undefined}
+            />
+          </View>
+
+          <View style={[common.card, styles.switchCard]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>Системные уведомления</Text>
+              <Text style={styles.modeDesc}>
+                Показывать ответы J.A.R.V.I.S. обычными Android-уведомлениями.
+                По умолчанию ответы отображаются голограммой внутри приложения.
+              </Text>
+            </View>
+            <Switch
+              value={nativeNotifications}
+              onValueChange={setNativeNotifications}
+              trackColor={{ false: '#182b3c', true: colors.accent }}
               thumbColor={Platform.OS === 'android' ? '#ffffff' : undefined}
             />
           </View>
@@ -306,6 +327,13 @@ export default function SettingsScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  eyebrow: {
+    color: colors.accent,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 2,
+    marginBottom: 4,
+  },
   cardTitle: {
     color: colors.text,
     fontSize: 16,

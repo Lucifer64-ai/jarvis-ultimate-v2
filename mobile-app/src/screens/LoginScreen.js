@@ -38,7 +38,7 @@ export default function LoginScreen({ navigation }) {
         <TextInput
           style={styles.input}
           placeholder="Username"
-          placeholderTextColor="#666"
+          placeholderTextColor="#587a90"
           value={username}
           onChangeText={setUsername}
           autoCapitalize="none"
@@ -47,7 +47,7 @@ export default function LoginScreen({ navigation }) {
         <TextInput
           style={styles.input}
           placeholder="Password"
-          placeholderTextColor="#666"
+          placeholderTextColor="#587a90"
           value={password}
           onChangeText={setPassword}
           secureTextEntry
@@ -70,42 +70,42 @@ export default function LoginScreen({ navigation }) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f0f1e',
+    backgroundColor: '#02060c',
     justifyContent: 'center',
     padding: 20,
   },
   card: {
-    backgroundColor: '#1a1a2e',
+    backgroundColor: '#071523',
     borderRadius: 20,
     padding: 30,
     borderWidth: 2,
-    borderColor: '#00d4ff',
+    borderColor: '#36e8ff',
   },
   title: {
     fontSize: 36,
     fontWeight: 'bold',
-    color: '#00d4ff',
+    color: '#36e8ff',
     textAlign: 'center',
     marginBottom: 5,
   },
   subtitle: {
     fontSize: 16,
-    color: '#666',
+    color: '#587a90',
     textAlign: 'center',
     marginBottom: 30,
   },
   input: {
-    backgroundColor: '#0f0f1e',
+    backgroundColor: '#02060c',
     borderRadius: 10,
     padding: 15,
     marginBottom: 15,
-    color: '#fff',
+    color: '#ecfaff',
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#333',
+    borderColor: 'rgba(84,170,210,0.20)',
   },
   button: {
-    backgroundColor: '#00d4ff',
+    backgroundColor: '#36e8ff',
     borderRadius: 10,
     padding: 15,
     alignItems: 'center',
@@ -115,7 +115,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   buttonText: {
-    color: '#0f0f1e',
+    color: '#02060c',
     fontSize: 18,
     fontWeight: 'bold',
   },
