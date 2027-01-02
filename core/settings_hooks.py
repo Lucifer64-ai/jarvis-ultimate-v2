@@ -109,4 +109,21 @@ def apply_runtime_settings(brain) -> Dict:
             except Exception:
                 pass
 
+    # 5. Режим ПК-сервера: применить настройки автозапуска туннеля
+    server_mgr = getattr(brain, "server_manager", None)
+    if (server_mgr is None
+            and getattr(brain, "logger", None) is not None
+            and getattr(brain, "config", None) is not None):
+        try:
+            from core.server_manager import get_server_manager
+            server_mgr = get_server_manager(brain)
+            brain.server_manager = server_mgr
+        except Exception:
+            server_mgr = None
+    if server_mgr is not None and hasattr(server_mgr, "apply_config"):
+        try:
+            server_mgr.apply_config()
+        except Exception:
+            pass
+
     return {"status": "ok"}

@@ -85,6 +85,7 @@ class MobileServer:
         # Прямой вход по логину/паролю отключён: только QR + Steam Guard на ПК.
         self.app.router.add_post("/api/auth/login", self.handle_auth_disabled)
         self.app.router.add_post("/api/auth/register", self.handle_auth_disabled)
+        self.app.router.add_get("/api/ping", self.handle_ping)
         self.app.router.add_get("/api/status", self.handle_status)
         self.app.router.add_post("/api/command", self.handle_command)
         self.app.router.add_get("/api/system", self.handle_system_info)
@@ -159,6 +160,19 @@ class MobileServer:
         elif isinstance(devices, list):
             out = devices
         return out
+
+    async def handle_ping(self, request):
+        """Публичная проверка доступности сервера JARVIS (без секретов)."""
+        try:
+            from core import __version__ as version
+        except Exception:
+            version = "unknown"
+        return web.json_response({
+            "status": "ok",
+            "service": "JARVIS Ultimate",
+            "version": version,
+            "timestamp": datetime.now().isoformat(),
+        })
 
     async def handle_status(self, request):
         """Статус JARVIS."""

@@ -14,6 +14,15 @@ const LLM_MODES = [
   { key: 'openai', title: 'OpenAI', desc: 'Только при наличии API-ключа' },
 ];
 
+function normalizeServerUrl(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('https://')) s = `wss://${s.slice(8)}`;
+  else if (s.startsWith('http://')) s = `ws://${s.slice(7)}`;
+  else if (!/^wss?:\/\//i.test(s)) s = `wss://${s}`;
+  return s.replace(/\/+$/, '');
+}
+
 export default function SettingsScreen({ navigation }) {
   const [serverIp, setServerIp] = useState('');
   const [serverPort, setServerPort] = useState('8765');
@@ -21,34 +30,42 @@ export default function SettingsScreen({ navigation }) {
   const [autoConnect, setAutoConnect] = useState(true);
   const [llmMode, setLlmMode] = useState('auto');
   const [wsUrl, setWsUrl] = useState('');
+  const [savedWsUrl, setSavedWsUrl] = useState('');
   const [apiUrl, setApiUrl] = useState('');
   const [hasToken, setHasToken] = useState(false);
   const [diagStatus, setDiagStatus] = useState('Отключено');
   const [diagError, setDiagError] = useState('');
 
+  const loadSettings = async () => {
+    try {
+      const ip = await AsyncStorage.getItem('server_ip');
+      const port = await AsyncStorage.getItem('server_port');
+      const api = await AsyncStorage.getItem('api_port');
+      const auto = await AsyncStorage.getItem('autoConnect');
+      const mode = await AsyncStorage.getItem('llmMode');
+      const wsu = await AsyncStorage.getItem('ws_url');
+      const apiu = await AsyncStorage.getItem('api_url');
+      const tok = (await AsyncStorage.getItem('device_token')) || (await AsyncStorage.getItem('auth_token'));
+      if (ip) setServerIp(ip);
+      if (port) setServerPort(port);
+      if (api) setApiPort(api);
+      if (auto) setAutoConnect(auto === 'true');
+      if (mode) setLlmMode(mode);
+      setWsUrl(wsu || '');
+      setSavedWsUrl(wsu || '');
+      setApiUrl(apiu || '');
+      setHasToken(Boolean(tok));
+      setDiagStatus(connection.isConnected() ? 'Подключено' : 'Отключено');
+    } catch (e) { /* ignore */ }
+  };
+
   useEffect(() => {
-    (async () => {
-      try {
-        const ip = await AsyncStorage.getItem('server_ip');
-        const port = await AsyncStorage.getItem('server_port');
-        const api = await AsyncStorage.getItem('api_port');
-        const auto = await AsyncStorage.getItem('autoConnect');
-        const mode = await AsyncStorage.getItem('llmMode');
-        const wsu = await AsyncStorage.getItem('ws_url');
-        const apiu = await AsyncStorage.getItem('api_url');
-        const tok = (await AsyncStorage.getItem('device_token')) || (await AsyncStorage.getItem('auth_token'));
-        if (ip) setServerIp(ip);
-        if (port) setServerPort(port);
-        if (api) setApiPort(api);
-        if (auto) setAutoConnect(auto === 'true');
-        if (mode) setLlmMode(mode);
-        setWsUrl(wsu || '');
-        setApiUrl(apiu || '');
-        setHasToken(Boolean(tok));
-        setDiagStatus(connection.isConnected() ? 'Подключено' : 'Отключено');
-      } catch (e) { /* ignore */ }
-    })();
-  }, []);
+    loadSettings();
+    const unsubscribeFocus = navigation && navigation.addListener
+      ? navigation.addListener('focus', loadSettings)
+      : null;
+    return () => { if (typeof unsubscribeFocus === 'function') unsubscribeFocus(); };
+  }, [navigation]);
 
   useEffect(() => {
     const unsubscribe = connection.addListener((ev) => {
@@ -91,24 +108,34 @@ export default function SettingsScreen({ navigation }) {
   };
 
   const saveSettings = async () => {
-    if (!serverIp.trim()) {
-      Alert.alert('Проверьте данные', 'Укажите IP-адрес компьютера с JARVIS');
+    const manualWsUrl = normalizeServerUrl(wsUrl);
+    const parsed = manualWsUrl.match(/^wss?:\/\/([^/:]+)(?::(\d+))?/i);
+    const saveIp = serverIp.trim() || (parsed ? parsed[1] : '');
+    if (!saveIp && !manualWsUrl) {
+      Alert.alert('Проверьте данные', 'Укажите IP-адрес ПК или адрес сервера wss://...');
       return;
     }
     try {
+      const apiCleared = manualWsUrl !== savedWsUrl;
       await AsyncStorage.multiSet([
-        ['server_ip', serverIp.trim()],
-        ['server_port', String(serverPort || '8765').trim()],
+        ['server_ip', saveIp],
+        ['server_port', String(serverPort || (parsed && parsed[2]) || '8765').trim()],
         ['api_port', String(apiPort || '8080').trim()],
         ['autoConnect', autoConnect ? 'true' : 'false'],
         ['llmMode', llmMode],
+        ['ws_url', manualWsUrl],
+        ['api_url', apiCleared ? '' : (apiUrl || '')],
       ]);
-      Alert.alert('Сохранено', 'Настройки сохранены');
+      if (parsed && !serverIp.trim()) setServerIp(parsed[1]);
+      setWsUrl(manualWsUrl);
+      setSavedWsUrl(manualWsUrl);
+      if (apiCleared) setApiUrl('');
+      Alert.alert('Сохранено', 'Настройки сервера сохранены');
       try {
-        if (wsUrl) {
-          await connection.connect();
+        if (manualWsUrl) {
+          await connection.connect({ ws_url: manualWsUrl });
         } else {
-          await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
+          await connection.connect({ ip: saveIp, port: String(serverPort || '8765').trim() });
         }
       } catch (e) { /* подключение попробует позже */ }
     } catch (e) {
@@ -117,10 +144,11 @@ export default function SettingsScreen({ navigation }) {
   };
 
   const testConnection = async () => {
+    const manualWsUrl = normalizeServerUrl(wsUrl);
     try {
-      if (wsUrl) {
-        await connection.connect();
-        Alert.alert('Успешно', `JARVIS доступен через туннель: ${wsUrl}`);
+      if (manualWsUrl) {
+        await connection.connect({ ws_url: manualWsUrl });
+        Alert.alert('Успешно', `JARVIS доступен: ${manualWsUrl}`);
       } else {
         await connection.connect({ ip: serverIp.trim(), port: String(serverPort || '8765').trim() });
         Alert.alert('Успешно', `JARVIS доступен: ${serverIp}:${serverPort}`);
@@ -131,7 +159,7 @@ export default function SettingsScreen({ navigation }) {
       const msg = (e && e.message) || 'Ошибка WebSocket';
       setDiagStatus('Ошибка');
       setDiagError(msg);
-      Alert.alert('Нет связи', `Не удалось подключиться: ${msg}\n\nПроверьте, что JARVIS запущен на ПК, и при необходимости пересканируйте QR (туннель мог измениться после перезапуска).`);
+      Alert.alert('Нет связи', `Не удалось подключиться: ${msg}\n\nПроверьте, что JARVIS запущен на ПК, и при необходимости пересканируйте QR или обновите адрес сервера (быстрый туннель меняется после перезапуска ПК).`);
     }
   };
 
@@ -151,9 +179,25 @@ export default function SettingsScreen({ navigation }) {
           </View>
 
           <View style={common.card}>
-            <Text style={styles.cardTitle}>Подключение</Text>
+            <Text style={styles.cardTitle}>Подключение к серверу</Text>
 
-            <Text style={styles.label}>IP-адрес ПК</Text>
+            <Text style={styles.label}>Адрес сервера (wss://… — для интернета)</Text>
+            <TextInput
+              style={common.input}
+              value={wsUrl}
+              onChangeText={setWsUrl}
+              placeholder="wss://ваш-сервер.trycloudflare.com"
+              placeholderTextColor={colors.textDim}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            <Text style={styles.modeDesc}>
+              Оставьте пустым для локальной сети по IP. Для постоянного доступа укажите адрес
+              именованного Cloudflare Tunnel или Tailscale-сервера.
+            </Text>
+
+            <Text style={styles.label}>IP-адрес ПК (локальная сеть)</Text>
             <TextInput
               style={common.input}
               value={serverIp}

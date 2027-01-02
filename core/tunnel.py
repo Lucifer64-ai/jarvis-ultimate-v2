@@ -84,6 +84,7 @@ class TunnelManager:
         self._named_run = False
         self._quick_run = False
         self._named_monitor_started = False
+        self._start_lock = threading.Lock()
 
     @staticmethod
     def _named_config():
@@ -296,8 +297,34 @@ class TunnelManager:
             "stable": True,
         }
 
+    def _current_running_result(self) -> Optional[Dict]:
+        with self._lock:
+            ws_proc = self._procs.get("ws")
+            api_proc = self._procs.get("api")
+            ws = self._urls.get("ws") if ws_proc is not None and ws_proc.poll() is None else None
+            api = self._urls.get("api") if api_proc is not None and api_proc.poll() is None else None
+        if ws and api:
+            return {
+                "status": "ok",
+                "ws_url": ws.replace("https://", "wss://").rstrip("/"),
+                "api_url": api.rstrip("/"),
+                "host": ws.replace("https://", "").strip("/"),
+                "port": 443,
+                "tls": True,
+                "errors": {},
+                "stable": bool(self._named_run),
+            }
+        return None
+
     def start(self, ws_port: int = 8765, api_port: int = 8080) -> Dict:
-        """Поднять туннели: именованный (стабильный) или два Quick Tunnel."""
+        """Поднять туннели (или вернуть уже работающие): именованный или Quick Tunnel."""
+        with self._start_lock:
+            existing = self._current_running_result()
+            if existing is not None:
+                return existing
+            return self._start_locked(ws_port, api_port)
+
+    def _start_locked(self, ws_port: int = 8765, api_port: int = 8080) -> Dict:
         named = self._named_config()
         if named:
             try:

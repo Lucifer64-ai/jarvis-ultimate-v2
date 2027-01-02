@@ -415,6 +415,17 @@ def main():
         except Exception as e:
             print(f"⚠️ Mobile API не запущен: {e}")
 
+        # Режим ПК-сервера: автозапуск интернет-туннеля (LAN + доступ из любой сети)
+        try:
+            from core.server_manager import get_server_manager
+            brain.server_manager = get_server_manager(brain)
+            if brain.server_manager.start_background(delay=3.0):
+                print("✅ Режим сервера JARVIS: автозапуск интернет-туннеля")
+            else:
+                print("ℹ️ Режим сервера: интернет-туннель отключён (только LAN)")
+        except Exception as e:
+            print(f"⚠️ Режим сервера не запущен: {e}")
+
         # Инициализация новых модулей (ленивые импорты —Some модули требуют Windows-специфичных библиотек)
         print("\n🚀 Инициализация новых модулей...")
 

@@ -191,6 +191,7 @@ jobs:
           $env:QT_QPA_PLATFORM = "offscreen"
           $env:JARVIS_DIAG = "1"
           $env:JARVIS_SMOKE_LLM = "1"
+          $env:JARVIS_DISABLE_TUNNEL = "1"
           $p = Start-Process -FilePath $exe -PassThru
           $startupLog = Join-Path $exeLogs "startup.log"
           $reached = $false

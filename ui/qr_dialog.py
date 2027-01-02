@@ -4,7 +4,7 @@ import json
 import os
 import threading
 
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QTextEdit, QVBoxLayout,
@@ -157,6 +157,41 @@ class QRDialog(QDialog):
 
         self.refresh()
 
+        # Режим сервера: если туннель ещё запускается/поднят — показываем интернет-QR автоматически
+        self._poll_timer = QTimer(self)
+        self._poll_timer.timeout.connect(self._poll_tunnel_state)
+        self._poll_timer.start(1500)
+        self._auto_tried = False
+        try:
+            auto = (bool(self.brain.config.get("mobile.server_mode", True))
+                    and bool(self.brain.config.get("mobile.auto_tunnel", True)))
+        except Exception:
+            auto = False
+        if auto and self._remote is None and os.environ.get("JARVIS_DISABLE_TUNNEL") != "1":
+            self._auto_tried = True
+            QTimer.singleShot(350, self.start_tunnel)
+
+    def _poll_tunnel_state(self):
+        try:
+            from core.tunnel import get_tunnel_manager
+            st = get_tunnel_manager(self.brain).state()
+            if st.get("running") and st.get("ws_url"):
+                if not self._remote or self._remote.get("ws_url") != st.get("ws_url"):
+                    self._remote = {
+                        "status": "ok",
+                        "host": st.get("host"),
+                        "port": 443,
+                        "tls": True,
+                        "ws_url": st.get("ws_url"),
+                        "api_url": st.get("api_url"),
+                        "stable": bool(st.get("stable")),
+                    }
+                    self._starting_tunnel = False
+                    self.tunnel_btn.setEnabled(True)
+                    self.refresh()
+        except Exception:
+            pass
+
     def _ensure_manager(self):
         mgr = getattr(self.brain, "qr_connection", None)
         if mgr is None:
@@ -205,16 +240,26 @@ class QRDialog(QDialog):
         self.json_view.setPlainText(self._json)
 
         if qr_data.get("ws_url"):
+            stable = bool(self._remote and self._remote.get("stable"))
+            mode_txt = "постоянный Cloudflare Tunnel" if stable else "Cloudflare Quick Tunnel"
             self.info.setText(
-                "Режим: через интернет (Cloudflare Tunnel)\n"
+                f"Режим сервера: через интернет ({mode_txt})\n"
                 f"WebSocket: {qr_data.get('ws_url')}\n"
                 f"API: {qr_data.get('api_url') or '—'}\n"
-                "QR действует 5 минут (туннель работает, пока запущен JARVIS)"
+                "QR действует 5 минут (сервер работает, пока запущен JARVIS)"
             )
-            self.hint.setText(
-                "Телефон может быть в любой сети (мобильный интернет/другой Wi-Fi).\n"
-                "На ПК нужен интернет. Откройте JARVIS на телефоне → «Сканировать QR камерой»."
-            )
+            if stable:
+                hint = (
+                    "Постоянный адрес сервера: телефон подключается из любой сети и после "
+                    "перезапуска ПК (адрес не меняется)."
+                )
+            else:
+                hint = (
+                    "Телефон может быть в любой сети (мобильный интернет/другой Wi-Fi).\n"
+                    "На ПК нужен интернет. После перезапуска ПК быстрый адрес меняется — "
+                    "откройте QR заново или настройте постоянный туннель/Tailscale."
+                )
+            self.hint.setText(hint)
         else:
             ip = qr_data.get("server_ip")
             kind = "Tailscale VPN (стабильный адрес)" if str(ip).startswith("100.") else "локальная сеть"
@@ -264,6 +309,11 @@ class QRDialog(QDialog):
         self.tunnel_btn.setEnabled(True)
         if isinstance(res, dict) and res.get("status") == "ok" and res.get("ws_url"):
             self._remote = res
+            if hasattr(self.brain, "server_manager") and self.brain.server_manager is not None:
+                try:
+                    self.brain.server_manager._save_state(res)
+                except Exception:
+                    pass
             self.refresh()
             if not res.get("api_url"):
                 self.hint.setText(

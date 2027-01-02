@@ -323,6 +323,18 @@ class SettingsDialog(QDialog):
         cf = QVBoxLayout(conn_tab)
         cf.setSpacing(8)
 
+        self.server_mode = QCheckBox(
+            "Режим сервера: ПК постоянно принимает подключения (LAN + интернет)"
+        )
+        self.server_mode.setChecked(bool(self._cfg("mobile.server_mode", True)))
+        cf.addWidget(self.server_mode)
+
+        self.auto_tunnel = QCheckBox(
+            "Автозапуск интернет-туннеля при старте JARVIS (доступ из любой сети)"
+        )
+        self.auto_tunnel.setChecked(bool(self._cfg("mobile.auto_tunnel", True)))
+        cf.addWidget(self.auto_tunnel)
+
         self.require_approval = QCheckBox(
             "Steam Guard: подтверждать на ПК подключение каждого нового устройства"
         )
@@ -331,7 +343,10 @@ class SettingsDialog(QDialog):
 
         conn_note = QLabel(
             "Доверенные устройства подключаются повторно без подтверждения. "
-            "Пароль/код подтверждения приходит на телефон и показывается на ПК."
+            "Пароль/код подтверждения приходит на телефон и показывается на ПК.\n"
+            "Для постоянного адреса сервера заполните Cloudflare Tunnel Token/WS/API hostname "
+            "в «Сервисах и ключах» (или используйте Tailscale IP). Иначе поднимается быстрый "
+            "туннель Cloudflare — его адрес меняется после перезапуска ПК."
         )
         conn_note.setWordWrap(True)
         conn_note.setStyleSheet("color:#6fa8c9; font-size:11px;")
@@ -1181,6 +1196,8 @@ class SettingsDialog(QDialog):
             cfg.set("ai.llama_cpp.temperature", float(self.temperature.value()))
 
             # Подключение/безопасность
+            cfg.set("mobile.server_mode", bool(self.server_mode.isChecked()))
+            cfg.set("mobile.auto_tunnel", bool(self.auto_tunnel.isChecked()))
             cfg.set("mobile.require_approval", bool(self.require_approval.isChecked()))
             cfg.save()
 

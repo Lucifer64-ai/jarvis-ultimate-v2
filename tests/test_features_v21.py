@@ -181,6 +181,47 @@ class NamedTunnelConfigTests(unittest.TestCase):
             self.assertIsNone(TunnelManager._named_config())
 
 
+class ServerModeTests(unittest.TestCase):
+    def test_server_manager_respects_config_and_disable_env(self):
+        from core.server_manager import ServerManager
+
+        brain = SimpleNamespace(logger=Mock())
+        brain.config = Mock()
+        brain.config.get.side_effect = lambda k, d=None: {
+            "mobile.server_mode": True,
+            "mobile.auto_tunnel": True,
+            "mobile.ws_port": 8765,
+        }.get(k, d)
+        brain.config.mobile_api_port = 8080
+        brain.config.websocket_port = 8765
+        sm = ServerManager(brain)
+        self.assertTrue(sm.is_enabled())
+        self.assertTrue(sm.auto_tunnel_enabled())
+        with patch.dict(os.environ, {"JARVIS_DISABLE_TUNNEL": "1"}, clear=False):
+            self.assertFalse(sm.auto_tunnel_enabled())
+
+    def test_candidate_ips_prefers_default_route(self):
+        from core.qr_connection import QRConnectionManager
+
+        class FakeSock:
+            def connect(self, addr):
+                return None
+
+            def getsockname(self):
+                return ("192.168.2.50", 12345)
+
+            def close(self):
+                return None
+
+        mgr = QRConnectionManager.__new__(QRConnectionManager)
+        with patch("socket.socket", return_value=FakeSock()), \
+                patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("192.168.1.20", 0))]), \
+                patch("shutil.which", return_value=None):
+            ips = mgr.candidate_ips()
+        self.assertEqual(ips[0], "192.168.2.50")
+        self.assertIn("192.168.1.20", ips)
+
+
 class AppDiscoveryTests(unittest.TestCase):
     def test_can_launch_and_direct_installed_search(self):
         from core.brain import JarvisBrain

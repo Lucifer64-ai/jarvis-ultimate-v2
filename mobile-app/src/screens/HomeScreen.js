@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Voice from '@react-native-voice/voice';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import connection from '../services/connection';
 import { colors, common, spacing, radius } from '../theme';
 
@@ -59,11 +60,17 @@ export default function HomeScreen({ navigation }) {
       if (e.value && e.value[0]) setCommand(e.value[0]);
     };
 
-    if (!connection.isConnected()) {
-      connection.connect()
-        .then(() => setIsConnected(connection.isConnected()))
-        .catch(() => {});
-    }
+    (async () => {
+      try {
+        const auto = await AsyncStorage.getItem('autoConnect');
+        if (auto === 'false') return;
+      } catch (e) { /* ignore */ }
+      if (!connection.isConnected()) {
+        connection.connect()
+          .then(() => setIsConnected(connection.isConnected()))
+          .catch(() => {});
+      }
+    })();
 
     return () => {
       unsubscribe && unsubscribe();

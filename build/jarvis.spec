@@ -213,6 +213,7 @@ a = Analysis(
         'core.model_manager',
         'core.diagnostics',
         'core.firewall',
+        'core.server_manager',
         'ui.global_hotkey',
         'core.websocket_server',
         'core.task_store',
